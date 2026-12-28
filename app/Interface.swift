@@ -18,7 +18,7 @@ struct Console: View {
     var body: some View {
         VStack(spacing: 0) {
             Barre(page: $page)
-            if carte.situation == .prete {
+            if carte.situation == .prete && !carte.aInstaller {
                 HStack(spacing: 0) {
                     if page == 0 { Pupitre(paire: $paire) } else { Prises(paire: $paire) { page = 0 } }
                     Lateral(paire: $paire)
@@ -43,15 +43,15 @@ struct Barre: View {
     var body: some View {
         HStack(spacing: 12) {
             Text("Fast Track Ultra").font(.system(size: 14, weight: .bold))
-            HStack(spacing: 6) {
+            if !carte.aInstaller { HStack(spacing: 6) {
                 Circle().fill(carte.situation == .prete ? Teinte.vert : Teinte.rouge).frame(width: 7, height: 7)
                 Text(situation).font(.system(size: 11.5, weight: .medium)).foregroundColor(Teinte.discret)
-            }
-            if carte.situation == .prete {
+            } }
+            if carte.situation == .prete && !carte.aInstaller {
                 Choix(valeurs: [0, 1], actif: page, nom: { $0 == 0 ? "Mixage" : "Prises" }, largeur: 74) { page = $0 }.padding(.leading, 14)
             }
             Spacer()
-            if carte.situation == .prete {
+            if carte.situation == .prete && !carte.aInstaller {
                 HStack(spacing: 2) {
                     icone("arrow.uturn.backward", "Annuler (Cmd Z)", carte.historique.peutAnnuler) { carte.annuler() }
                     icone("arrow.uturn.forward", "Rétablir (Maj Cmd Z)", carte.historique.peutRetablir) { carte.retablir() }
@@ -545,15 +545,15 @@ struct Accueil: View {
     @EnvironmentObject var carte: Carte
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: carte.situation == .debranchee ? "cable.connector" : "arrow.down.circle")
+            Image(systemName: carte.situation == .debranchee && !carte.aInstaller ? "cable.connector" : "arrow.down.circle")
                 .font(.system(size: 46, weight: .light)).foregroundColor(Teinte.ambre)
             Text(titre).font(.system(size: 21, weight: .semibold))
             Text(texte).font(.system(size: 13.5)).foregroundColor(Teinte.discret).multilineTextAlignment(.center).frame(width: 440)
-            if carte.situation != .debranchee || carte.miseAJour {
+            if carte.situation != .debranchee || carte.miseAJour || carte.aInstaller {
                 Button { carte.installerPilote() } label: {
                     HStack(spacing: 8) {
                         if carte.installation { ProgressView().controlSize(.small) }
-                        Text(carte.installation ? "Installation…" : "Installer le pilote \(carte.versionFournie ?? "")").font(.system(size: 14, weight: .semibold))
+                        Text(carte.installation ? "Installation…" : carte.aInstaller ? "Installer" : "Installer le pilote \(carte.versionFournie ?? "")").font(.system(size: 14, weight: .semibold))
                     }
                     .padding(.horizontal, 20).frame(height: 38).foregroundColor(.black)
                     .background(RoundedRectangle(cornerRadius: 9).fill(Teinte.ambre))
@@ -564,6 +564,7 @@ struct Accueil: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var titre: String {
+        if carte.aInstaller { return "Installer Fast Track Ultra" }
         switch carte.situation {
         case .debranchee: return "Branchez la carte au Mac"
         case .piloteAbsent: return "Installez le pilote pour commencer"
@@ -571,7 +572,8 @@ struct Accueil: View {
         }
     }
     private var texte: String {
-        carte.situation == .debranchee ? "Son voyant bleu doit s'allumer. Le réglage s'affiche dès que le Mac la voit."
+        carte.aInstaller ? "Le pilote de la carte et cette app vont être installés sur votre Mac. Enregistrez vos projets et quittez vos logiciels de musique : macOS demande votre mot de passe, puis le son peut se couper une seconde."
+            : carte.situation == .debranchee ? "Son voyant bleu doit s'allumer. Le réglage s'affiche dès que le Mac la voit."
             : "Enregistrez vos projets et quittez vos logiciels de musique. Le Mac demande votre mot de passe, puis le son se coupe une seconde."
     }
 }

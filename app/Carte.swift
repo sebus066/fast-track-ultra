@@ -57,6 +57,7 @@ final class Carte: ObservableObject {
     @Published var noms: [Int: String] = [:] { didSet { garder(noms, "noms") } }
     @Published var installation = false
     @Published var message: String?
+    @Published var aInstaller = Installation.provisoire(Bundle.main.bundlePath)     // ouverte depuis l'image disque
     @Published var versionInstallee = Carte.version(cheminPilote)
     @Published private(set) var ensembleActif = false
     @Published private(set) var sorties: [SortieMac] = []
@@ -84,10 +85,7 @@ final class Carte: ObservableObject {
     }
     var piloteFourni: String? { Bundle.main.path(forResource: "FastTrackUltra", ofType: "driver") }
     var versionFournie: String? { piloteFourni.flatMap(Carte.version) }
-    var miseAJour: Bool {
-        guard let f = versionFournie else { return false }
-        return versionInstallee.map { $0.compare(f, options: .numeric) == .orderedAscending } ?? true
-    }
+    var miseAJour: Bool { Installation.depasse(versionInstallee, par: versionFournie) }
 
     init(demo: Bool) {
         self.demo = demo
@@ -97,7 +95,8 @@ final class Carte: ObservableObject {
             scenes = [SceneGardee(nom: "Répétition", mixage: mixage), SceneGardee(nom: "Prise de voix", mixage: mixage.ecouteLogiciel())]
             etat = Etat(texte: "actif=1 reel=48004.60 perdus=0 reprises=0 tardives=0 points_refuses=0")
         } else {
-            Carte.courante = self; Ensemble.nettoyer()
+            Carte.courante = self
+            if Self.autres.isEmpty { Ensemble.nettoyer() }
             sortieVoulue = lire("sortie") ?? ""
             scenes = lire("scenes") ?? []; noms = lire("noms") ?? [:]
             if let m: Mixage = lire("mixage"), m.voies.count == 4, m.voies.allSatisfy({ $0.count == Tranche.toutes.count }) { mixage = m }
@@ -116,6 +115,11 @@ final class Carte: ObservableObject {
         minuteur?.tolerance = 0.01
     }
 
+    /// Les autres exemplaires ouverts de cette app.
+    static var autres: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: Installation.identifiant).filter { $0 != .current && !$0.isTerminated }
+    }
+
     func visible(_ oui: Bool) {
         fenetreVisible = oui
         if oui { demarrerLecture() } else { arreterLecture() }
@@ -125,6 +129,7 @@ final class Carte: ObservableObject {
 
     private func chercher() {
         versionInstallee = Carte.version(cheminPilote)
+        guard !aInstaller else { return }              // l'installeur ne touche ni au son ni aux réglages
         var a = adresse(kAudioHardwarePropertyTranslateUIDToDevice), uid = Unmanaged.passUnretained(cleCarte)
         var trouve = AudioObjectID(kAudioObjectUnknown), n = UInt32(MemoryLayout<AudioObjectID>.size)
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<UnsafeRawPointer>.size), &uid, &n, &trouve)
@@ -324,24 +329,54 @@ final class Carte: ObservableObject {
 
     // MARK: Pilote
 
-    /// macOS affiche sa propre demande de mot de passe ; l'app ne le voit jamais.
+    /// Installe ou met à jour. macOS affiche sa propre demande de mot de passe ; l'app ne le voit jamais.
     func installerPilote() {
-        guard let source = piloteFourni, !installation else { return }
-        installation = true; couperEnsemble(); arreterLecture()
-        let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let c = "/usr/bin/codesign --verify --strict \(q(source)) && /bin/rm -rf \(q(cheminPilote)) && /usr/bin/ditto \(q(source)) \(q(cheminPilote)) && /usr/sbin/chown -R root:wheel \(q(cheminPilote)) && /usr/bin/killall coreaudiod"
-        let script = "do shell script \"" + c.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            + "\" with administrator privileges with prompt \"Installer le pilote de la Fast Track Ultra. Le son du Mac se coupe une seconde.\""
-        let p = Process(), err = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", script]; p.standardError = err; p.standardOutput = Pipe()
-        p.terminationHandler = { p in
-            let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let i = Installation(app: Bundle.main.bundlePath)
+        let avecApp = aInstaller && i.poserApp, avecPilote = aInstaller ? i.poserPilote : true
+        guard piloteFourni != nil, !installation else { return }
+        if aInstaller, !i.placeLibre { message = "Une autre app nommée « Fast Track Ultra » est déjà dans Applications. Renommez-la, puis recommencez."; return }
+        guard avecApp || avecPilote else { ouvrirInstallee(i.destination); return }
+        administrer(i.commande(pilote: avecPilote, app: avecApp),
+                    avecPilote ? "Installer Fast Track Ultra. Le son du Mac se coupe une seconde." : "Installer Fast Track Ultra dans Applications.",
+                    echec: "L'installation a échoué. Rien n'a été remplacé si la copie était incomplète.") {
+            if self.aInstaller { self.ouvrirInstallee(i.destination) }
+        }
+    }
+    func retirerPilote() {
+        administrer(Installation(app: Bundle.main.bundlePath).retrait, "Retirer le pilote de la Fast Track Ultra. Le son du Mac se coupe une seconde.",
+                    echec: "Le pilote n'a pas pu être retiré.") {
+            self.message = "Le pilote est retiré. Vous pouvez mettre l'app « Fast Track Ultra » à la corbeille."
+        }
+    }
+    /// Ferme l'ancienne version si elle est ouverte, puis passe la main à celle d'Applications.
+    private func ouvrirInstallee(_ chemin: String, attente: Int = 0) {
+        let autres = Self.autres
+        if !autres.isEmpty && attente < 20 {
+            if attente == 0 { autres.forEach { $0.terminate() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { self.ouvrirInstallee(chemin, attente: attente + 1) } }
+            return
+        }
+        let c = NSWorkspace.OpenConfiguration(); c.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: chemin), configuration: c) { _, e in
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                self.installation = false
-                if p.terminationStatus != 0 && !e.contains("-128") { self.message = "L'installation a échoué.\n" + e }
-                self.chercher()
+                if let e { self.message = "L'app est installée dans Applications, mais elle n'a pas pu s'ouvrir.\n" + e.localizedDescription } else { NSApp.terminate(nil) }
             } }
         }
-        do { try p.run() } catch { installation = false; message = "L'installation n'a pas pu démarrer." }
+    }
+    private func administrer(_ commande: String, _ invite: String, echec: String, _ suite: @escaping @MainActor () -> Void) {
+        guard !installation else { return }
+        installation = true; couperEnsemble(); arreterLecture()
+        let p = Process(), err = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", Installation.avecMotDePasse(commande, invite)]
+        p.standardError = err; p.standardOutput = FileHandle.nullDevice
+        p.terminationHandler = { p in
+            let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "", code = p.terminationStatus
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self.installation = false
+                self.chercher()
+                if code == 0 { suite() } else if !e.contains("-128") { self.message = echec + "\n" + e }      // -128 : demande annulée
+            } }
+        }
+        do { try p.run() } catch { installation = false; message = echec }
     }
 }

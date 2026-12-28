@@ -103,6 +103,7 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
     clic(136, 360)
     clic(505, 160); image("prises-midi")
     clic(760, 135); image("prises-entree")
+    c.aInstaller = true; image("installer"); c.aInstaller = false
     c.situation = .piloteAbsent; image("pilote-absent")
     c.situation = .debranchee; image("debranchee")
     print("\(fautes) faute(s)"); exit(fautes == 0 ? 0 : 1)

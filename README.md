@@ -24,24 +24,38 @@ noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
 > [!IMPORTANT]
-> **Version 0.2.0, en développement.** L'enregistrement et l'écoute directe au casque fonctionnent. Le son du Mac
+> **Version 0.2.1, en développement.** L'enregistrement et l'écoute directe au casque fonctionnent. Le son du Mac
 > par les sorties de la carte n'a pas encore été confirmé à l'oreille : baissez ses volumes avant le premier essai.
 
 ## Installer
 
-Il faut macOS 13 ou plus récent et les outils de développement d'Apple (`xcode-select --install`).
-Il n'y a pas encore d'installeur à double-cliquer : le pilote se compile sur place.
+Il faut macOS 13 ou plus récent, sur Mac à puce Apple ou Intel.
+
+1. Téléchargez l'image disque **Fast-Track-Ultra-….dmg** dans les
+   [versions publiées](https://github.com/sebus066/fast-track-ultra/releases) et ouvrez-la.
+2. Quittez vos logiciels de musique et baissez les volumes de la carte.
+3. Double-cliquez sur **Fast Track Ultra**, puis sur **Installer**. macOS demande votre mot de passe et le son se coupe
+   une seconde.
+
+L'app installe le pilote, se range dans Applications et s'ouvre. Pour mettre à jour, recommencez avec la nouvelle image.
+Pour retirer le pilote : menu **Fast Track Ultra > Retirer le pilote…**, puis mettez l'app à la corbeille.
+
+<details><summary>Compiler soi-même</summary>
+
+Il faut les outils de développement d'Apple (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/sebus066/fast-track-ultra.git
 cd fast-track-ultra
 make IDENTITE=-      # compile et signe pour ce Mac
 make installer       # demande le mot de passe, coupe le son une seconde
+make ouvrir IDENTITE=-      # compile et ouvre l'app de réglage
 ```
 
 Sans `IDENTITE=-`, la signature utilise votre certificat « Developer ID Application ».
+`make installeur` fabrique l'image disque. `make desinstaller` retire le pilote.
 
-Pour tout retirer : `make desinstaller`.
+</details>
 
 Le pilote n'installe ni extension noyau ni programme de fond, ne demande pas d'affaiblir la sécurité du Mac et ne
 touche jamais au micrologiciel de la carte.
@@ -62,9 +76,7 @@ La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en
 
 <img src="docs/app.png" alt="La console : une tranche par entrée et par paire de voies du Mac, avec curseur, panoramique et niveau.">
 
-```sh
-make ouvrir IDENTITE=-      # compile l'app, la signe pour ce Mac et l'ouvre
-```
+Elle se trouve dans Applications après l'installation.
 
 - **Mixage** séparé pour chaque casque et chaque sortie : niveau, panoramique, coupure, solo, annulation.
 - **Niveaux** des 8 entrées et du son du Mac, avec plus haut niveau atteint et témoin de saturation.
@@ -72,7 +84,7 @@ make ouvrir IDENTITE=-      # compile l'app, la signe pour ce Mac et l'ouvre
 - **Aussi sur le Mac** : le son sort en même temps au casque de la carte et sur les haut-parleurs du Mac ou un écran.
   L'app doit rester ouverte, et macOS demande l'accès au micro la première fois.
 - **Fréquence**, choix de la carte comme sortie ou entrée du Mac, pertes et reprises.
-- **Installation et mise à jour du pilote** depuis l'app.
+- **Installation, mise à jour et retrait du pilote** depuis l'app.
 
 <img src="docs/app-prises.png" alt="La page Prises : l'arrière de la carte avec un voyant par prise, et la grille qui relie les sources aux sorties.">
 

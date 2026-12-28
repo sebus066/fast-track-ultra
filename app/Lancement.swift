@@ -20,6 +20,14 @@ struct AppCarte: App {
         .defaultSize(width: 1200, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                Button("Retirer le pilote…") {
+                    let a = NSAlert(); a.messageText = "Retirer le pilote de la Fast Track Ultra ?"
+                    a.informativeText = "La carte ne fonctionnera plus avec ce Mac tant que le pilote n'est pas réinstallé. Quittez d'abord vos logiciels de musique."
+                    a.addButton(withTitle: "Annuler"); a.addButton(withTitle: "Retirer le pilote")
+                    if a.runModal() == .alertSecondButtonReturn { carte.retirerPilote() }
+                }.disabled(carte.versionInstallee == nil || carte.installation)
+            }
             CommandGroup(replacing: .undoRedo) {
                 Button("Annuler le réglage") { carte.annuler() }.keyboardShortcut("z").disabled(!carte.historique.peutAnnuler)
                 Button("Rétablir le réglage") { carte.retablir() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!carte.historique.peutRetablir)

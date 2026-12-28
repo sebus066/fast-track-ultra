@@ -119,7 +119,7 @@ ecoute-non: build/ecoute
 
 # L'app de réglage. Elle contient le pilote et sait l'installer.
 APP = build/Fast Track Ultra.app
-SOURCES_APP = app/Table.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Lancement.swift
+SOURCES_APP = app/Table.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Installation.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Lancement.swift
 
 app: build/app.fait
 build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $(PILOTE)
@@ -166,4 +166,26 @@ simulation: essai_table_lance
 essai_table_lance: build/essai_table
 	./build/essai_table
 
-.PHONY: app ouvrir essai_table_lance
+# L'image disque à double-cliquer : l'app y sert d'installeur.
+VERSION = $(shell plutil -extract CFBundleShortVersionString raw app/Info.plist)
+IMAGE = build/Fast-Track-Ultra-$(VERSION).dmg
+
+installeur: $(IMAGE)
+$(IMAGE): build/app.fait docs/Notice-Fast-Track-Ultra.pdf scripts/image.sh
+	./scripts/image.sh "$(APP)" $@ "$(IDENTITE)"
+
+# Certification par Apple. PROFIL : accès enregistré avec « xcrun notarytool store-credentials ».
+certifier: $(IMAGE)
+	@test -n "$(PROFIL)" || { echo "Indiquez PROFIL=..."; exit 1; }
+	xcrun notarytool submit $(IMAGE) --keychain-profile "$(PROFIL)" --wait
+	xcrun stapler staple $(IMAGE)
+	spctl -a -t open --context context:primary-signature -v $(IMAGE)
+
+build/essai_installation: app/Installation.swift app/essai_installation.swift
+	mkdir -p build
+	swiftc -parse-as-library $^ -o $@
+
+essai-installation: build/essai_installation build/app.fait
+	./build/essai_installation "$(APP)"
+
+.PHONY: app ouvrir essai_table_lance installeur certifier essai-installation
