@@ -3,6 +3,9 @@
 ## 0.2.0 (à venir)
 
 - App de réglage : table de mixage, niveaux, écoute directe, fréquence, installation du pilote.
+- Dans l'app : solo, annulation, scènes, noms des voies, niveaux tapés au clavier.
+- Écoute au casque de la carte et sur le Mac en même temps.
+- Page Prises : arrière de la carte, grille de liaison, son d'essai par sortie, MIDI.
 - Le pilote garde toute la table de mixage et n'envoie à la carte que ce qui change.
 - Il mesure le niveau des 16 voies.
 - Nouveaux essais : réglages du pilote, table de mixage, gestes dans l'interface.

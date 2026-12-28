@@ -119,7 +119,7 @@ ecoute-non: build/ecoute
 
 # L'app de réglage. Elle contient le pilote et sait l'installer.
 APP = build/Fast Track Ultra.app
-SOURCES_APP = app/Table.swift app/Carte.swift app/Interface.swift app/Lancement.swift
+SOURCES_APP = app/Table.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Lancement.swift
 
 app: build/app.fait
 build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $(PILOTE)
@@ -138,7 +138,7 @@ build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $
 ouvrir: app
 	open "$(APP)"
 
-build/essai_table: app/Table.swift app/essai_table.swift
+build/essai_table: app/Table.swift app/Mixage.swift app/Bip.swift app/Midi.swift app/essai_table.swift
 	mkdir -p build
 	swiftc -parse-as-library $^ -o $@
 
@@ -148,9 +148,19 @@ build/essai_interface: $(SOURCES_APP) app/essai_interface.swift
 	swiftc -D ESSAI -parse-as-library -target $(shell uname -m)-apple-macos13.0 $^ -o $@
 
 essai-interface: build/essai_interface
-	./build/essai_interface build
+	perl -e "alarm 60; exec @ARGV" ./build/essai_interface build
 
 .PHONY: essai-interface
+
+# L'écoute double sur la vraie carte, en silence.
+build/essai_ensemble: app/CoreAudio.swift app/Table.swift app/Ensemble.swift app/Midi.swift app/essai_ensemble.swift
+	mkdir -p build
+	swiftc -parse-as-library $^ -o $@
+
+essai-ensemble: build/essai_ensemble
+	./build/essai_ensemble
+
+.PHONY: essai-ensemble
 
 simulation: essai_table_lance
 essai_table_lance: build/essai_table

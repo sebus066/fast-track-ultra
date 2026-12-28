@@ -16,22 +16,6 @@ struct Table: Equatable {
     var donnees: Data { g.withUnsafeBytes { Data($0) } }
 
     static var depart: Table { var t = Table(); for v in 0..<8 { t[v, 8 + v] = 0 }; return t }
-    static var exemple: Table {
-        var t = depart.avecEntrees(centrees: true)
-        for paire in 0..<4 { for tr in Tranche.toutes {
-            var r = tr.reglage(t, paire)
-            if tr.id == 1 { r = Reglage(db: -9, pan: -0.4) }
-            if tr.id == 2 || tr.id == 3 { r = Reglage(db: nil, pan: 0) }
-            tr.appliquer(r, &t, paire)
-        } }
-        return t
-    }
-    /// Raccourci « écoute directe » : entrées 1 à 4 dans les deux écouteurs, ou tout coupé.
-    func avecEntrees(centrees: Bool) -> Table {
-        var t = self
-        for s in 0..<8 { for e in 0..<8 { t[s, e] = centrees && s < 2 && e < 4 ? 0 : coupe } }
-        return t
-    }
 }
 
 /// Position d'un curseur : niveau en dB (nil = coupé) et panoramique de -1 (gauche) à 1 (droite).
@@ -47,11 +31,11 @@ struct Tranche: Identifiable, Hashable {
     var stereo: Bool { sources.count == 2 }
 
     static let entrees: [Tranche] = (0..<8).map {
-        $0 < 6 ? Tranche(id: $0, nom: "\($0 + 1)", detail: $0 < 2 ? "Micro, guitare" : $0 < 4 ? "Micro" : "Ligne", sources: [$0])
+        $0 < 6 ? Tranche(id: $0, nom: "Entrée \($0 + 1)", detail: $0 < 2 ? "Micro, instr." : $0 < 4 ? "Micro" : "Ligne", sources: [$0])
                : Tranche(id: $0, nom: $0 == 6 ? "S/PDIF G" : "S/PDIF D", detail: "Numérique", sources: [$0])
     }
     static let mac: [Tranche] = (0..<4).map {
-        Tranche(id: 8 + $0, nom: "\($0 * 2 + 1)-\($0 * 2 + 2)", detail: "Voies du Mac", sources: [8 + $0 * 2, 9 + $0 * 2])
+        Tranche(id: 8 + $0, nom: "Mac \($0 * 2 + 1)-\($0 * 2 + 2)", detail: "Stéréo", sources: [8 + $0 * 2, 9 + $0 * 2])
     }
     static let toutes = entrees + mac
 

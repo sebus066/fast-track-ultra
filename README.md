@@ -66,13 +66,24 @@ La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en
 make ouvrir
 ```
 
-- **Table de mixage** de la carte, séparée pour chaque casque et chaque sortie : niveau, panoramique, coupure.
-- **Niveaux** des 8 entrées et du son du Mac, avec témoin de saturation.
-- **Écoute directe**, fréquence, choix de la carte comme sortie ou entrée du Mac, pertes et reprises.
+- **Mixage** séparé pour chaque casque et chaque sortie : niveau, panoramique, coupure, solo, annulation.
+- **Niveaux** des 8 entrées et du son du Mac, avec plus haut niveau atteint et témoin de saturation.
+- **Scènes** : garder un mixage et le rappeler d'un clic.
+- **Aussi sur le Mac** : le son sort en même temps au casque de la carte et sur les haut-parleurs du Mac ou un écran.
+  L'app doit rester ouverte, et macOS demande l'accès au micro la première fois.
+- **Fréquence**, choix de la carte comme sortie ou entrée du Mac, pertes et reprises.
 - **Installation et mise à jour du pilote** depuis l'app.
 
-Les gains des entrées, le 48 V et les volumes des casques restent sur les boutons de la carte.
-L'app n'a pas encore été essayée avec une vraie carte.
+<img src="docs/app-prises.png" alt="La page Prises : l'arrière de la carte avec un voyant par prise, et la grille qui relie les sources aux sorties.">
+
+La page **Prises** montre l'arrière de la carte : voyant de signal sur chaque prise, grille de liaison entre sources
+et sorties, son d'essai par sortie, messages MIDI reçus, note d'essai et relais d'un clavier USB vers MIDI Out.
+
+**Ce que l'app ne peut pas régler :** les gains, les boutons Front/Rear, le 48 V et les volumes des casques sont des
+boutons de la carte. Elle n'indique pas au Mac s'ils sont actifs, ni si le bloc secteur 5 V est branché.
+
+**Vérifié sur une vraie carte :** l'affichage, les niveaux et le passage du son vers le Mac, sans trou et sans rien émettre.
+**Pas encore :** l'écoute double à l'oreille, le son d'essai et les prises MIDI rondes avec un appareil branché.
 
 ## S'entendre sans logiciel
 

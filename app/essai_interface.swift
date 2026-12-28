@@ -4,22 +4,26 @@ import SwiftUI
 final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 
 @MainActor func essayerInterface() {
+    setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     var fautes = 0
     func verifier(_ q: String, _ ok: Bool, _ d: String = "") { print(ok ? "  ok     " : "  FAUTE  ", q, d); if !ok { fautes += 1 } }
     func attendre(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
     let c = Carte(demo: true)
     let v = NSHostingView(rootView: Console().environmentObject(c))
-    v.frame = NSRect(origin: .zero, size: v.fittingSize)
+    v.frame = NSRect(x: 0, y: 0, width: 1200, height: 760)
     let f = FenetreActive(contentRect: v.frame, styleMask: .borderless, backing: .buffered, defer: false)
     f.appearance = NSAppearance(named: .darkAqua); f.contentView = v
     NSApp.setActivationPolicy(.accessory); f.setFrameOrigin(NSPoint(x: -4000, y: -4000)); f.orderFrontRegardless()
     attendre(0.8)
 
-    func souris(_ t: NSEvent.EventType, _ x: Double, _ y: Double, _ clics: Int = 1) {
+    func poster(_ t: NSEvent.EventType, _ x: Double, _ y: Double) {
         NSApp.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: v.bounds.height - y), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.windowNumber, context: nil,
-            eventNumber: 0, clickCount: clics, pressure: 1)!, atStart: false)
+            eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+    }
+    func souris(_ t: NSEvent.EventType, _ x: Double, _ y: Double) { poster(t, x, y); traiter() }
+    func traiter() {
         while let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
     }
     func glisser(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) {
@@ -27,7 +31,8 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
         for i in 1...10 { let k = Double(i) / 10; souris(.leftMouseDragged, x + (x2 - x) * k, y + (y2 - y) * k) }
         souris(.leftMouseUp, x2, y2); attendre(0.1)
     }
-    func clic(_ x: Double, _ y: Double) { souris(.leftMouseDown, x, y); souris(.leftMouseUp, x, y); attendre(0.1) }
+    // Le relâchement est posté d'avance : un interrupteur de macOS l'attend avant de rendre la main.
+    func clic(_ x: Double, _ y: Double) { poster(.leftMouseDown, x, y); poster(.leftMouseUp, x, y); traiter(); attendre(0.1) }
     func image(_ nom: String) {
         attendre(0.3); v.layoutSubtreeIfNeeded()
         let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * 2, pixelsHigh: Int(v.bounds.height) * 2, bitsPerSample: 8,
@@ -35,33 +40,69 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
         r.size = v.bounds.size; v.cacheDisplay(in: v.bounds, to: r)
         try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1] + "/ecran-\(nom).png"))
     }
-    let un = Tranche.entrees[0], deux = Tranche.entrees[1]
+    func voie(_ p: Int, _ t: Int) -> Voie { c.mixage.voies[p][t] }
+    func taper(_ s: String) {
+        guard let t = f.firstResponder as? NSTextView else { verifier("la case s'ouvre a la saisie", false); return }
+        t.insertText(s, replacementRange: t.selectedRange()); attendre(0.05)
+        t.doCommand(by: #selector(NSResponder.insertNewline(_:))); attendre(0.3)
+    }
     image("console")
-    let avant = c.table
-    glisser(55, 313, 55, 393)
-    let r = un.reglage(c.table, 0)
-    verifier("glisser le curseur baisse le niveau", (r.db ?? 0) < -5 && (r.db ?? 0) > -20 && r.pan == 0, "\(r)")
-    verifier("les autres tranches ne bougent pas", deux.reglage(c.table, 0) == deux.reglage(avant, 0))
-    glisser(66, 256, 106, 256)
-    let p = un.reglage(c.table, 0)
-    verifier("tourner la molette passe a droite, niveau garde", p.pan > 0.25 && p.pan < 0.5 && abs((p.db ?? 0) - (r.db ?? 0)) < 0.01, "\(p)")
-    clic(151, 605)
-    verifier("couper l'entree 2", deux.reglage(c.table, 0).db == nil)
-    clic(151, 605)
-    verifier("la retablir, niveau et panoramique", deux.reglage(c.table, 0) == deux.reglage(avant, 0), "\(deux.reglage(c.table, 0))")
-    glisser(55, 393, 55, 660)
-    verifier("tout en bas, l'entree est coupee", un.reglage(c.table, 0).db == nil)
-    glisser(55, 545, 55, 200)
-    verifier("tout en haut, 0 dB", un.reglage(c.table, 0).db == 0, "\(un.reglage(c.table, 0))")
+    let depart = c.mixage
+    glisser(39, 283, 39, 383)
+    let g = voie(0, 0)
+    verifier("glisser le curseur baisse le niveau", (g.db ?? 0) < -5 && (g.db ?? 0) > -15 && g.pan == 0, "\(g.db ?? 0)")
+    c.annuler()
+    verifier("un seul Annuler defait tout le geste", c.mixage == depart && !c.historique.peutAnnuler)
+    c.retablir()
+    verifier("Retablir le refait", voie(0, 0) == g)
+    glisser(54, 202, 94, 202)
+    verifier("la molette tourne a droite, niveau garde", voie(0, 0).pan > 0.25 && voie(0, 0).pan < 0.5 && voie(0, 0).db == g.db, "\(voie(0, 0).pan)")
+    let avant = voie(0, 0)
+    clic(38, 727)
+    verifier("M coupe sans bouger le curseur", voie(0, 0).coupee && voie(0, 0).db == avant.db && c.mixage.table[0, 0] == coupe)
+    clic(38, 727)
+    verifier("M retablit a l'identique", voie(0, 0) == avant)
+    clic(69, 727)
+    verifier("S isole la voie", c.mixage.audible(0, 0) && !c.mixage.audible(0, 1) && !c.mixage.audible(0, 8))
+    image("solo")
+    clic(69, 727)
+    verifier("S une seconde fois rend tout", c.mixage.audible(0, 1) && c.mixage.audible(0, 8))
+    clic(54, 697); taper("-6,5")
+    verifier("taper -6,5 dans la case regle le niveau", voie(0, 0).db == -6.5, "\(voie(0, 0).db ?? 0)")
+    clic(54, 697); glisser(39, 345, 39, 760)
+    verifier("une case ouverte ne bloque pas le curseur, tout en bas : minimum", voie(0, 0).db == nil)
+    glisser(39, 661, 39, 200)
+    verifier("tout en haut : 0 dB", voie(0, 0).db == 0)
     c.niveaux.recevoir([1] + Array(repeating: 0, count: 15))
-    let allume = c.niveaux.satures[0]
-    clic(85, 302)
-    verifier("le temoin de saturation s'allume, un clic l'eteint", allume && !c.niveaux.satures[0])
-    clic(211, 127)
-    let casque1 = c.table
-    glisser(829, 313, 829, 393)
-    verifier("le casque 2 se regle sans toucher au casque 1", (0..<32).allSatisfy { c.table.g[$0] == casque1.g[$0] } && c.table != casque1)
-    image("reglee")
+    let sature = c.niveaux.satures[0]
+    image("sature")
+    clic(54, 249)
+    verifier("la saturation s'allume, un clic l'eteint", sature && !c.niveaux.satures[0] && c.niveaux.pics[0] < 0.9)
+    let casque1 = c.mixage.voies[0]
+    clic(215, 82)
+    glisser(735, 283, 735, 383)
+    verifier("casque 2 : son curseur bouge, le casque 1 non", c.mixage.voies[0] == casque1 && c.mixage.voies[1] != depart.voies[1])
+    image("casque2")
+    clic(1080, 110)
+    verifier("Ecoute directe : entrees 1 a 4 au centre", (0..<4).allSatisfy { voie(0, $0) == Voie(db: 0) } && voie(0, 4).db == nil && voie(0, 8).db == 0)
+    clic(1171, 313)
+    verifier("+ garde une scene", c.scenes.count == 3 && c.scenes[2].mixage == c.mixage)
+    clic(992, 375)
+    verifier("rappeler une scene", c.mixage == c.scenes[1].mixage)
+    clic(1160, 220)
+    verifier("Aussi sur le Mac s'allume", c.ensembleActif)
+    clic(1160, 220)
+    clic(400, 26); attendre(0.3); image("prises")
+    let m0 = c.mixage
+    clic(199, 321)
+    verifier("grille : un clic relie ou coupe la guitare au casque 1", c.mixage.audible(0, 0) != m0.audible(0, 0) && c.mixage.voies[1] == m0.voies[1])
+    clic(199, 321)
+    verifier("grille : un second clic la remet", c.mixage.audible(0, 0) == m0.audible(0, 0))
+    clic(136, 360)
+    verifier("couper le casque 2 d'un clic", c.mixage.muettes == [1])
+    clic(136, 360)
+    clic(505, 160); image("prises-midi")
+    clic(760, 135); image("prises-entree")
     c.situation = .piloteAbsent; image("pilote-absent")
     c.situation = .debranchee; image("debranchee")
     print("\(fautes) faute(s)"); exit(fautes == 0 ? 0 : 1)

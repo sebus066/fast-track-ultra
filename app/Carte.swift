@@ -1,34 +1,8 @@
 // Dialogue avec le pilote : tout passe par les propriétés Core Audio de la carte.
 import AppKit
+import AVFoundation
 import CoreAudio
 import SwiftUI
-
-let uidCarte = "fr.sebus.fasttrackultra:0763:2080"
-private let cleCarte = uidCarte as CFString      // gardée en vie : le HAL reçoit son adresse
-let cheminPilote = "/Library/Audio/Plug-Ins/HAL/FastTrackUltra.driver"
-private func code(_ s: String) -> AudioObjectPropertySelector { s.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
-
-func adresse(_ s: AudioObjectPropertySelector, _ p: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: s, mScope: p, mElement: kAudioObjectPropertyElementMain)
-}
-func lireValeur<T>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ depart: T) -> T? {
-    var a = adresse(s), v = depart, n = UInt32(MemoryLayout<T>.size)
-    let r = withUnsafeMutablePointer(to: &v) { AudioObjectGetPropertyData(id, &a, 0, nil, &n, $0) }
-    return r == noErr ? v : nil
-}
-@discardableResult
-func ecrireValeur<T>(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ valeur: T) -> Bool {
-    var a = adresse(s), v = valeur
-    return withUnsafePointer(to: &v) { AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<T>.size), $0) } == noErr
-}
-func lireObjet(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> AnyObject? {
-    var a = adresse(s), v: Unmanaged<AnyObject>?, n = UInt32(MemoryLayout<UnsafeRawPointer>.size)
-    let r = withUnsafeMutablePointer(to: &v) { AudioObjectGetPropertyData(id, &a, 0, nil, &n, $0) }
-    return r == noErr ? v?.takeRetainedValue() : nil
-}
-func ecrireObjet(_ id: AudioObjectID, _ s: AudioObjectPropertySelector, _ o: AnyObject) -> Bool {
-    ecrireValeur(id, s, Unmanaged.passUnretained(o))
-}
 
 struct Etat: Equatable {
     var frequenceReelle = 0.0, perdus = 0, reprises = 0, tardives = 0, refuses = 0, actif = false
@@ -50,20 +24,22 @@ struct Etat: Equatable {
 final class Niveaux {
     private(set) var valeurs = [Float](repeating: 0, count: 16)
     private(set) var tenues = [Float](repeating: 0, count: 16)       // repère de crête
+    private(set) var pics = [Float](repeating: 0, count: 16)         // plus haut depuis la remise à zéro
     private(set) var satures = [Bool](repeating: false, count: 16)
     private var age = [Int](repeating: 0, count: 16)
-    let jauges = NSHashTable<VueJauge>.weakObjects()
+    let jauges = NSHashTable<VueNiveau>.weakObjects()
 
     func recevoir(_ n: [Float]) {
         for i in 0..<16 {
             valeurs[i] = max(n[i], valeurs[i] < 0.0005 ? 0 : valeurs[i] * 0.8)
             if n[i] >= tenues[i] { tenues[i] = n[i]; age[i] = 0 } else { age[i] += 1; if age[i] > 35 { tenues[i] = tenues[i] < 0.0005 ? 0 : tenues[i] * 0.9 } }
+            pics[i] = max(pics[i], n[i])
             if n[i] >= 0.999 { satures[i] = true }
         }
         montrer()
     }
     func vider() { valeurs = .init(repeating: 0, count: 16); tenues = valeurs; montrer() }
-    func oublierSaturation(_ i: [Int]) { for k in i { satures[k] = false }; montrer() }
+    func oublierPics(_ i: [Int]) { for k in i { satures[k] = false; pics[k] = 0 }; montrer() }
     private func montrer() { for j in jauges.allObjects { j.actualiser() } }
 }
 
@@ -75,10 +51,21 @@ final class Carte: ObservableObject {
     @Published var frequence = 48000.0
     @Published var sortieMac = false
     @Published var entreeMac = false
-    @Published var table = Table.depart
+    @Published private(set) var mixage = Mixage(Table.depart)
+    @Published private(set) var historique = Historique()
+    @Published var scenes: [SceneGardee] = [] { didSet { garder(scenes, "scenes") } }
+    @Published var noms: [Int: String] = [:] { didSet { garder(noms, "noms") } }
     @Published var installation = false
     @Published var message: String?
     @Published var versionInstallee = Carte.version(cheminPilote)
+    @Published private(set) var ensembleActif = false
+    @Published private(set) var sorties: [SortieMac] = []
+    @Published var sortieVoulue: String = "" { didSet { garder(sortieVoulue, "sortie"); if ensembleActif, sortieVoulue != oldValue { demarrerEnsemble() } } }
+    @Published private(set) var volumeMac: Float?
+    @Published private(set) var essaiSortie: Int?
+    private let ensemble = Ensemble(), bip = Bip()
+    let midi = Midi()
+    static weak var courante: Carte?
     let niveaux = Niveaux()
     let demo: Bool
 
@@ -88,6 +75,7 @@ final class Carte: ObservableObject {
     private var tours = 0
     private let file = DispatchQueue(label: "fr.sebus.fasttrackultra.app")
     private var aEnvoyer: Table?, envoiEnCours = false
+    private var connue: Table?          // dernière table commune à l'app et au pilote
     private var lecture = false
     private var fenetreVisible = true
 
@@ -104,9 +92,15 @@ final class Carte: ObservableObject {
     init(demo: Bool) {
         self.demo = demo
         if demo {
-            situation = .prete; versionInstallee = versionFournie ?? "0.2.0"; table = .exemple
+            situation = .prete; versionInstallee = versionFournie ?? "0.2.0"; mixage = .exemple
+            noms = [0: "Guitare", 1: "Voix"]; sorties = [SortieMac(id: 1, uid: "demo", nom: "Haut-parleurs MacBook Pro", integree: true)]; volumeMac = 0.3
+            scenes = [SceneGardee(nom: "Répétition", mixage: mixage), SceneGardee(nom: "Prise de voix", mixage: mixage.ecouteLogiciel())]
             etat = Etat(texte: "actif=1 reel=48004.60 perdus=0 reprises=0 tardives=0 points_refuses=0")
         } else {
+            Carte.courante = self; Ensemble.nettoyer()
+            sortieVoulue = lire("sortie") ?? ""
+            scenes = lire("scenes") ?? []; noms = lire("noms") ?? [:]
+            if let m: Mixage = lire("mixage"), m.voies.count == 4, m.voies.allSatisfy({ $0.count == Tranche.toutes.count }) { mixage = m }
             chercher()
             for s in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice,
                       kAudioHardwarePropertyServiceRestarted] {
@@ -134,8 +128,10 @@ final class Carte: ObservableObject {
         var a = adresse(kAudioHardwarePropertyTranslateUIDToDevice), uid = Unmanaged.passUnretained(cleCarte)
         var trouve = AudioObjectID(kAudioObjectUnknown), n = UInt32(MemoryLayout<AudioObjectID>.size)
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<UnsafeRawPointer>.size), &uid, &n, &trouve)
+        sorties = SortieMac.toutes()
+        if ensembleActif, trouve != id || !sorties.contains(where: { $0.uid == ensemble.sortie?.uid }) { couperEnsemble() }
         if trouve != id {
-            arreterLecture(); id = trouve; etat = Etat(); niveaux.vider()
+            arreterLecture(); id = trouve; etat = Etat(); niveaux.vider(); connue = nil
         }
         guard trouve != kAudioObjectUnknown else {
             situation = versionInstallee == nil ? .piloteAbsent : .debranchee
@@ -151,10 +147,12 @@ final class Carte: ObservableObject {
     private func relire() {
         frequence = lireValeur(id, kAudioDevicePropertyNominalSampleRate, 0.0) ?? frequence
         let systeme = AudioObjectID(kAudioObjectSystemObject)
-        sortieMac = lireValeur(systeme, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) == id
+        let sortie = lireValeur(systeme, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
+        sortieMac = sortie == id || (ensemble.multiple != nil && sortie == ensemble.multiple)
+        let v = sortieRetenue?.volume; if v != volumeMac { volumeMac = v }
         entreeMac = lireValeur(systeme, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) == id
         if let s = lireObjet(id, code("ftuE")) as? String { let e = Etat(texte: s); if e != etat { etat = e } }
-        if aEnvoyer == nil, !envoiEnCours, let d = lireObjet(id, code("ftuT")) as? Data, let t = Table(d), t != table { table = t }
+        if aEnvoyer == nil, !envoiEnCours, let d = lireObjet(id, code("ftuT")) as? Data, let t = Table(d), t != connue { accorder(t) }
     }
 
     // MARK: Niveaux
@@ -164,8 +162,13 @@ final class Carte: ObservableObject {
     private func demarrerLecture() {
         guard !demo, situation == .prete, procede == nil else { return }
         var p: AudioDeviceIOProcID?
+        let bip = bip
         let r = AudioDeviceCreateIOProcIDWithBlock(&p, id, nil) { _, _, _, sortie, _ in
-            for b in UnsafeMutableAudioBufferListPointer(sortie) { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
+            for (i, b) in UnsafeMutableAudioBufferListPointer(sortie).enumerated() {
+                guard let d = b.mData else { continue }
+                memset(d, 0, Int(b.mDataByteSize))
+                if i == 0 { bip.remplir(d.assumingMemoryBound(to: Float.self), voies: Int(b.mNumberChannels), trames: Int(b.mDataByteSize) / 4 / Int(b.mNumberChannels)) }
+            }
         }
         guard r == noErr, let p else { return }
         var a = adresse(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput)
@@ -214,12 +217,57 @@ final class Carte: ObservableObject {
 
     // MARK: Réglages
 
-    func regler(_ t: Table) {
-        table = t
+    /// Le pilote a la table `t` : soit elle correspond au mixage gardé ici, soit elle a changé ailleurs et on la reprend.
+    private func accorder(_ t: Table) {
+        let premiere = connue == nil
+        connue = t
+        if mixage.table != t {
+            mixage = Mixage(t); garder(mixage, "mixage"); ensemble.recopie.regler(mixage.table)
+            if premiere && mixage.table != t { envoyer() }      // fixe les points du Mac que la carte seule connaissait
+        }
+    }
+
+    /// `geste` : le changement fait partie d'un mouvement en cours, clos par finGeste.
+    func changer(geste: Bool = false, _ f: (inout Mixage) -> Void) {
+        var m = mixage; f(&m); m.fixer()
+        guard m != mixage else { return }
+        historique.noter(mixage, geste: geste)
+        mixage = m; envoyer()
+    }
+    func finGeste() { historique.finir() }
+    func annuler() { if let m = historique.annuler(mixage) { mixage = m; envoyer() } }
+    func retablir() { if let m = historique.retablir(mixage) { mixage = m; envoyer() } }
+
+    private func envoyer() {
         guard !demo else { return }
-        aEnvoyer = t
+        garder(mixage, "mixage")
+        var t = mixage.table
+        ensemble.recopie.regler(t)
+        if let p = essaiSortie { t[p * 2, 8 + p * 2] = 0; t[p * 2 + 1, 9 + p * 2] = 0 }      // le bip passe même si le Mac est coupé
+        guard t != connue || aEnvoyer != nil else { return }
+        connue = t; aEnvoyer = t
         envoyerSuite()
     }
+
+    private func garder<T: Encodable>(_ v: T, _ cle: String) {
+        if !demo, let d = try? JSONEncoder().encode(v) { UserDefaults.standard.set(d, forKey: cle) }
+    }
+    private func lire<T: Decodable>(_ cle: String) -> T? {
+        UserDefaults.standard.data(forKey: cle).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    /// Bips sur une paire de sorties. Le mélange est rendu tel quel à la fin.
+    func essayer(_ p: Int) {
+        guard essaiSortie == nil, demo || procede != nil else { return }
+        essaiSortie = p; envoyer()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { if !self.demo { self.bip.lancer(paire: p, hz: self.frequence) } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 + Bip.duree) { MainActor.assumeIsolated { self.essaiSortie = nil; self.envoyer() } }
+    }
+    func nom(_ t: Tranche) -> String { noms[t.id] ?? t.nom }
+    func renommer(_ t: Tranche, _ n: String) {
+        let n = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        noms[t.id] = n.isEmpty || n == t.nom ? nil : String(n.prefix(24))
+    }
+
     // Pendant un geste, seules la table en cours d'envoi et la dernière voulue comptent.
     private func envoyerSuite() {
         guard !envoiEnCours, let t = aEnvoyer else { return }
@@ -237,9 +285,38 @@ final class Carte: ObservableObject {
 
     func changerFrequence(_ hz: Double) {
         frequence = hz
-        if !demo { ecrireValeur(id, kAudioDevicePropertyNominalSampleRate, hz) }
+        guard !demo else { return }
+        let reprendre = ensembleActif
+        if reprendre { couperEnsemble() }
+        ecrireValeur(id, kAudioDevicePropertyNominalSampleRate, hz)
+        if reprendre { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { self.demarrerEnsemble() } } }
     }
+    // MARK: Casque et Mac en même temps
+
+    var sortieRetenue: SortieMac? { sorties.first { $0.uid == sortieVoulue } ?? sorties.first }
+    func basculerEnsemble() {
+        if demo { ensembleActif.toggle(); return }
+        if ensembleActif { couperEnsemble(); relire(); return }
+        AVCaptureDevice.requestAccess(for: .audio) { ok in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if ok { self.demarrerEnsemble() } else {
+                    self.message = "Pour envoyer la guitare sur le Mac, autorisez « Fast Track Ultra » dans Réglages Système > Confidentialité et sécurité > Microphone, puis rouvrez l'app."
+                }
+            } }
+        }
+    }
+    private func demarrerEnsemble() {
+        guard situation == .prete, let s = sortieRetenue else { return }
+        if !ensembleActif, let v = s.volume, v > 0.3 { s.volume = 0.3 }        // pas de surprise au premier son
+        if let m = ensemble.demarrer(vers: s, table: mixage.table) { message = m }
+        ensembleActif = ensemble.sortie != nil
+        relire()
+    }
+    func couperEnsemble() { ensemble.arreter(); ensembleActif = false }
+    func reglerVolume(_ v: Float) { volumeMac = v; if !demo { sortieRetenue?.volume = v } }
+
     func choisir(sortie: Bool) {
+        if sortie && ensembleActif { return }              // le Mac joue déjà par la carte
         if demo { if sortie { sortieMac = true } else { entreeMac = true }; return }
         ecrireValeur(AudioObjectID(kAudioObjectSystemObject),
                      sortie ? kAudioHardwarePropertyDefaultOutputDevice : kAudioHardwarePropertyDefaultInputDevice, id)
@@ -250,7 +327,7 @@ final class Carte: ObservableObject {
     /// macOS affiche sa propre demande de mot de passe ; l'app ne le voit jamais.
     func installerPilote() {
         guard let source = piloteFourni, !installation else { return }
-        installation = true; arreterLecture()
+        installation = true; couperEnsemble(); arreterLecture()
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let c = "/usr/bin/codesign --verify --strict \(q(source)) && /bin/rm -rf \(q(cheminPilote)) && /usr/bin/ditto \(q(source)) \(q(cheminPilote)) && /usr/sbin/chown -R root:wheel \(q(cheminPilote)) && /usr/bin/killall coreaudiod"
         let script = "do shell script \"" + c.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")

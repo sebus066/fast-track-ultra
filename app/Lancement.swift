@@ -2,6 +2,7 @@ import SwiftUI
 
 final class Delegue: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ n: Notification) { MainActor.assumeIsolated { Carte.courante?.couperEnsemble() } }
 }
 
 struct AppCarte: App {
@@ -16,7 +17,14 @@ struct AppCarte: App {
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .defaultSize(width: 1200, height: 760)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .undoRedo) {
+                Button("Annuler le réglage") { carte.annuler() }.keyboardShortcut("z").disabled(!carte.historique.peutAnnuler)
+                Button("Rétablir le réglage") { carte.retablir() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!carte.historique.peutRetablir)
+            }
+        }
     }
 }
 
