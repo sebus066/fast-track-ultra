@@ -23,6 +23,8 @@ static struct {
     int64_t derniere; uint64_t bonnes, sauts; bool suivie;
     int melanges;
     int16_t table[9][17];               // table de mixage : [sortie][source]
+    int16_t envois[17], retours[2][5], effet[5]; int octets[5];   // effet : [programme, volume, durée, répétition]
+    int inconnues;                      // commandes qui ne visent aucun module
     bool entree_dabord;                 // ordre d'annonce de deux transferts simultanés
     _Atomic bool fini;
 } C;
@@ -126,7 +128,13 @@ static IOReturn f_commande(void *s, UInt8 p, IOUSBDevRequestTO *q)
     if (s == &p_commande) {
         C.melanges++;
         const UInt8 *d = q->pData;
-        C.table[q->wValue >> 8][q->wValue & 0xff] = (int16_t)(d[0] | d[1] << 8);
+        int rang = q->wValue >> 8, voie = q->wValue & 0xff;
+        int16_t v = q->wLength == 2 ? (int16_t)(d[0] | d[1] << 8) : d[0];
+        if (q->wIndex == 0x0500 && rang >= 1 && rang <= 8 && voie >= 1 && voie <= 16) C.table[rang][voie] = v;
+        else if (q->wIndex == 0x0500 && rang == 9 && voie >= 1 && voie <= 16) C.envois[voie] = v;
+        else if (q->wIndex == 0x0600 && rang >= 1 && rang <= 4 && voie == 0) { C.effet[rang] = v; C.octets[rang] = q->wLength; }
+        else if (q->wIndex == 0x0700 && (rang == 7 || rang == 2) && voie >= 1 && voie <= 4) C.retours[rang == 7][voie] = v;
+        else C.inconnues++;
     }
     q->wLenDone = q->wLength; return 0;
 }
@@ -324,6 +332,40 @@ static void ecoute(void)
     jeter(m);
 }
 
+static void effets(void)
+{
+    puts("Reverberation et echo de la carte");
+    Moteur *m = neuf(48000);
+    memset(C.envois, 77, sizeof C.envois); memset(C.retours, 77, sizeof C.retours); memset(C.effet, 77, sizeof C.effet);
+    C.inconnues = 0;
+    Table t; faire_table(t, true); moteur_table(m, t);
+    moteur_demarrer(m, 48000, FTU_FILE_DEFAUT);
+    verifier("rien n'est touche tant qu'on ne regle rien", C.effet[1] == 0x4d4d && C.envois[1] == 0x4d4d && C.retours[0][1] == 0x4d4d);
+    Effets e = { [FX_PROGRAMME] = 7, [FX_VOLUME] = 100, [FX_DUREE] = 127, [FX_REPETITION] = 40 };
+    for (int i = FX_ENVOI; i < FTU_EFFETS; i++) e[i] = FTU_COUPE;
+    e[FX_ENVOI] = -1536; e[FX_ENVOI + 15] = -256; e[FX_RETOUR] = e[FX_RETOUR + 1] = -768;
+    int avant = C.melanges;
+    verifier("accepte", !moteur_effets(m, e));
+    #define JUSTE (C.effet[1] == 7 && C.effet[2] == 100 && C.effet[3] == 0x7f00 && C.effet[4] == 40 \
+        && C.envois[1] == -1536 && C.envois[2] == FTU_COUPE && C.envois[16] == -256 \
+        && C.retours[0][1] == -768 && C.retours[1][2] == -768 && C.retours[0][4] == FTU_COUPE && C.retours[1][3] == FTU_COUPE)
+    verifier("chaque reglage arrive au bon endroit", JUSTE);
+    verifier("programme et duree sur deux octets, volume et repetition sur un", C.octets[1] == 2 && C.octets[2] == 1 && C.octets[3] == 2 && C.octets[4] == 1);
+    verifier("la table de mixage ne bouge pas", table_juste(true) && C.melanges == avant + 28);
+    avant = C.melanges; e[FX_DUREE] = 20; moteur_effets(m, e);
+    verifier("un seul bouton tourne : une seule commande", C.melanges == avant + 1 && C.effet[3] == 20 << 8);
+    e[FX_DUREE] = 127; moteur_effets(m, e);
+    memset(C.envois, 77, sizeof C.envois); memset(C.retours, 77, sizeof C.retours); memset(C.effet, 77, sizeof C.effet);
+    C.coupe = true; ms(50);
+    verifier("tout revient apres une panne", revient(m, 1500) && JUSTE);
+    avant = C.melanges;
+    bool refuse = true;
+    int faux[][2] = { { FX_PROGRAMME, 8 }, { FX_VOLUME, 128 }, { FX_DUREE, -1 }, { FX_ENVOI + 3, 1 }, { FX_RETOUR, 5 } };
+    for (int i = 0; i < 5; i++) { Effets f; memcpy(f, e, sizeof f); f[faux[i][0]] = (int16_t)faux[i][1]; refuse &= moteur_effets(m, f) == kIOReturnBadArgument; }
+    verifier("les valeurs interdites sont refusees sans rien envoyer", refuse && C.melanges == avant && !C.inconnues);
+    jeter(m);
+}
+
 static void departs(void)
 {
     puts("La carte refuse le premier demarrage");
@@ -355,7 +397,7 @@ int main(void)
     pthread_t p; pthread_create(&p, NULL, battre, NULL);
     ordinaire(44100, false); ordinaire(48000, false); ordinaire(88200, false); ordinaire(96000, false);
     ordinaire(48000, true);
-    departs(); ecoute(); pannes();
+    departs(); ecoute(); effets(); pannes();
     atomic_store(&C.fini, true); pthread_join(p, NULL);
     printf("%d faute(s)\n", g_fautes);
     return g_fautes != 0;

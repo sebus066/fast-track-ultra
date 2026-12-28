@@ -73,10 +73,11 @@ struct Moteur {
     _Atomic uint64_t octets_sortie;
     _Atomic float crete[FTU_VOIES];
     _Atomic float niveau[2 * FTU_VOIES];   // crêtes lues puis remises à zéro par moteur_niveaux
-    _Atomic int refus;
+    _Atomic int refus, refus_effets;
 
     pthread_mutex_t reglage;           // jamais pris pendant le son
     Table voulue, envoyee;
+    Effets fx_voulus, fx_envoyes;
 
     // Repère publié, protégé par un compteur pair/impair
     _Atomic uint32_t version;
@@ -326,15 +327,21 @@ static IOReturn regler_frequence(Interface i, UInt8 point, uint32_t hz)
     return (*i)->ControlRequestTO(i, 0, &q);
 }
 
-static kern_return_t envoyer_point(Moteur *m, int sortie, int source, int16_t gain)
+// Règle un point d'un module interne : 5 = table de mixage, 6 = effet, 7 = retours de l'effet.
+static kern_return_t envoyer_reglage(Moteur *m, int module, int rang, int voie, int octets, int16_t v)
 {
     if (!m->commande) return kIOReturnNotReady;
-    UInt8 d[2] = { (UInt8)gain, (UInt8)((uint16_t)gain >> 8) };
+    UInt8 d[2] = { (UInt8)v, (UInt8)((uint16_t)v >> 8) };
     IOUSBDevRequestTO q = {
-        .bmRequestType = 0x21, .bRequest = 0x01, .wValue = (UInt16)((sortie + 1) << 8 | (source + 1)),
-        .wIndex = 0x0500, .wLength = 2, .pData = d, .noDataTimeout = 200, .completionTimeout = 200 };
+        .bmRequestType = 0x21, .bRequest = 0x01, .wValue = (UInt16)(rang << 8 | voie), .wIndex = (UInt16)(module << 8),
+        .wLength = (UInt16)octets, .pData = d, .noDataTimeout = 200, .completionTimeout = 200 };
     IOReturn r = (*m->commande)->ControlRequestTO(m->commande, 0, &q);
-    return r ? r : q.wLenDone == 2 ? kIOReturnSuccess : kIOReturnUnderrun;
+    return r ? r : q.wLenDone == (UInt32)octets ? kIOReturnSuccess : kIOReturnUnderrun;
+}
+
+static bool inutile_d_insister(kern_return_t r)
+{
+    return r == kIOUSBTransactionTimeout || r == kIOReturnNoDevice || r == kIOReturnNotReady;
 }
 
 // Met la carte d'accord avec la table voulue. Sous m->reglage.
@@ -346,10 +353,10 @@ static kern_return_t accorder_table(Moteur *m)
         for (int e = 0; e < FTU_SOURCES; e++) {
             int16_t g = m->voulue[s][e];
             if (g == FTU_INTACT || g == m->envoyee[s][e]) continue;
-            kern_return_t r = envoyer_point(m, s, e, g);
+            kern_return_t r = envoyer_reglage(m, 5, s + 1, e + 1, 2, g);
             if (!r) { m->envoyee[s][e] = g; continue; }
             pire = r; refus++;
-            if (r == kIOUSBTransactionTimeout || r == kIOReturnNoDevice || r == kIOReturnNotReady) goto fin;  // inutile d'insister
+            if (inutile_d_insister(r)) goto fin;
         }
 fin:
     atomic_store(&m->refus, refus);
@@ -368,6 +375,61 @@ kern_return_t moteur_table(Moteur *m, const Table t)
     return r;
 }
 
+static kern_return_t envoyer_effet(Moteur *m, int i, int16_t v)
+{
+    switch (i) {
+    case FX_PROGRAMME:  return envoyer_reglage(m, 6, 1, 0, 2, v);
+    case FX_VOLUME:     return envoyer_reglage(m, 6, 2, 0, 1, v);
+    case FX_DUREE:      return envoyer_reglage(m, 6, 3, 0, 2, (int16_t)(v << 8));
+    case FX_REPETITION: return envoyer_reglage(m, 6, 4, 0, 1, v);
+    }
+    if (i < FX_RETOUR) return envoyer_reglage(m, 5, 9, i - FX_ENVOI + 1, 2, v);
+    // Linux et le logiciel d'origine ne règlent pas les retours par le même numéro, et la carte
+    // accepte tout sans rien dire : on envoie les deux, avec la même valeur.
+    kern_return_t a = envoyer_reglage(m, 7, 7, i - FX_RETOUR + 1, 2, v);
+    if (inutile_d_insister(a)) return a;
+    kern_return_t b = envoyer_reglage(m, 7, 2, i - FX_RETOUR + 1, 2, v);
+    return a && b ? a : inutile_d_insister(b) ? b : kIOReturnSuccess;
+}
+
+// Sous m->reglage.
+static kern_return_t accorder_effets(Moteur *m)
+{
+    kern_return_t pire = kIOReturnSuccess;
+    int refus = 0;
+    for (int i = 0; i < FTU_EFFETS; i++) {
+        int16_t v = m->fx_voulus[i];
+        if (v == FTU_NEUTRE || v == m->fx_envoyes[i]) continue;
+        kern_return_t r = envoyer_effet(m, i, v);
+        if (!r) { m->fx_envoyes[i] = v; continue; }
+        pire = r; refus++;
+        if (inutile_d_insister(r)) break;
+    }
+    atomic_store(&m->refus_effets, refus);
+    return pire;
+}
+
+bool moteur_effets_valides(const Effets e)
+{
+    for (int i = 0; i < FTU_EFFETS; i++) {
+        if (e[i] == FTU_NEUTRE) continue;
+        if (i >= FX_ENVOI ? e[i] > 0 : e[i] < 0 || e[i] > (i == FX_PROGRAMME ? 7 : 127)) return false;
+    }
+    return true;
+}
+
+kern_return_t moteur_effets(Moteur *m, const Effets e)
+{
+    if (!moteur_effets_valides(e)) return kIOReturnBadArgument;
+    pthread_mutex_lock(&m->reglage);
+    memcpy(m->fx_voulus, e, sizeof(Effets));
+    kern_return_t r = accorder_effets(m);
+    pthread_mutex_unlock(&m->reglage);
+    return r;
+}
+
+static void oublier_effets(Effets e) { for (int i = 0; i < FTU_EFFETS; i++) e[i] = FTU_NEUTRE; }
+
 static void oublier_table(Table t)
 {
     for (int s = 0; s < FTU_VOIES; s++) for (int e = 0; e < FTU_SOURCES; e++) t[s][e] = FTU_INTACT;
@@ -377,8 +439,8 @@ static void oublier_table(Table t)
 static void retablir_table(Moteur *m)
 {
     pthread_mutex_lock(&m->reglage);
-    oublier_table(m->envoyee);
-    accorder_table(m);
+    oublier_table(m->envoyee); oublier_effets(m->fx_envoyes);
+    if (!inutile_d_insister(accorder_table(m))) accorder_effets(m);
     pthread_mutex_unlock(&m->reglage);
 }
 
@@ -552,6 +614,7 @@ static void initialiser_table(Moteur *m)
 {
     pthread_mutex_init(&m->reglage, NULL);
     oublier_table(m->voulue); oublier_table(m->envoyee);
+    oublier_effets(m->fx_voulus); oublier_effets(m->fx_envoyes);
     for (int v = 0; v < FTU_VOIES; v++) m->voulue[v][FTU_VOIES + v] = 0;
 }
 
@@ -688,7 +751,7 @@ void moteur_etat(Moteur *m, MoteurEtat *e)
     e->retard_max_us = atomic_load(&m->retard_max);
     e->gigue_max_us = atomic_load(&m->gigue_max);
     e->octets_sortie = atomic_load(&m->octets_sortie);
-    e->points_refuses = atomic_load(&m->refus);
+    e->points_refuses = atomic_load(&m->refus) + atomic_load(&m->refus_effets);
     for (int v = 0; v < FTU_VOIES; v++) e->crete[v] = atomic_load(&m->crete[v]);
 }
 

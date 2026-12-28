@@ -119,7 +119,7 @@ ecoute-non: build/ecoute
 
 # L'app de réglage. Elle contient le pilote et sait l'installer.
 APP = build/Fast Track Ultra.app
-SOURCES_APP = app/Table.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Installation.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Lancement.swift
+SOURCES_APP = app/Table.swift app/Effet.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Installation.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Effets.swift app/Lancement.swift
 
 app: build/app.fait
 build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $(PILOTE)
@@ -138,7 +138,7 @@ build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $
 ouvrir: app
 	open "$(APP)"
 
-build/essai_table: app/Table.swift app/Mixage.swift app/Bip.swift app/Midi.swift app/essai_table.swift
+build/essai_table: app/Table.swift app/Effet.swift app/Mixage.swift app/Bip.swift app/Midi.swift app/essai_table.swift
 	mkdir -p build
 	swiftc -parse-as-library $^ -o $@
 

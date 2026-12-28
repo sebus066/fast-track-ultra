@@ -5,7 +5,9 @@
 - Installeur à double-cliquer : une image disque contenant l'app, qui installe le pilote et se range dans Applications.
 - L'app peut retirer le pilote, et ne remplace jamais une version plus récente.
 - Une copie incomplète ou abîmée est refusée avant de toucher à la version installée.
-- Le pilote ne change pas : il reste en 0.2.0.
+- Page Effets : les six réverbérations et les deux échos de la carte, avec volume, durée, répétitions, dosage par source
+  et par casque. Le pilote garde ces réglages et les renvoie à la carte après une coupure. À confirmer à l'oreille.
+- Les scènes et l'annulation comprennent aussi l'effet.
 
 ## 0.2.0 (28 décembre 2026)
 

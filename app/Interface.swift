@@ -20,7 +20,11 @@ struct Console: View {
             Barre(page: $page)
             if carte.situation == .prete && !carte.aInstaller {
                 HStack(spacing: 0) {
-                    if page == 0 { Pupitre(paire: $paire) } else { Prises(paire: $paire) { page = 0 } }
+                    switch page {
+                    case 0: Pupitre(paire: $paire)
+                    case 1: Prises(paire: $paire) { page = 0 }
+                    default: Effets()
+                    }
                     Lateral(paire: $paire)
                 }
             } else { Accueil() }
@@ -48,7 +52,7 @@ struct Barre: View {
                 Text(situation).font(.system(size: 11.5, weight: .medium)).foregroundColor(Teinte.discret)
             } }
             if carte.situation == .prete && !carte.aInstaller {
-                Choix(valeurs: [0, 1], actif: page, nom: { $0 == 0 ? "Mixage" : "Prises" }, largeur: 74) { page = $0 }.padding(.leading, 14)
+                Choix(valeurs: [0, 1, 2], actif: page, nom: { ["Mixage", "Prises", "Effets"][$0] }, largeur: 66) { page = $0 }.padding(.leading, 14)
             }
             Spacer()
             if carte.situation == .prete && !carte.aInstaller {

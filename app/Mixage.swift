@@ -12,6 +12,7 @@ struct Voie: Codable, Equatable {
 struct Mixage: Codable, Equatable {
     var voies: [[Voie]]             // [paire de sorties][tranche]
     var muettes: Set<Int> = []      // paires de sorties coupées
+    var effet = Effet()
 
     init() { voies = .init(repeating: .init(repeating: Voie(), count: Tranche.toutes.count), count: 4) }
 
@@ -76,11 +77,12 @@ struct Mixage: Codable, Equatable {
 }
 
 extension Mixage {
-    // Les mixages enregistrés avant l'arrivée de `muettes` se relisent aussi.
+    // Les mixages enregistrés avant l'arrivée de `muettes` ou de `effet` se relisent aussi.
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         voies = try c.decode([[Voie]].self, forKey: .voies)
         muettes = try c.decodeIfPresent(Set<Int>.self, forKey: .muettes) ?? []
+        effet = try c.decodeIfPresent(Effet.self, forKey: .effet) ?? Effet()
     }
 }
 

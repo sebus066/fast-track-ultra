@@ -77,6 +77,10 @@ final class Carte: ObservableObject {
     private let file = DispatchQueue(label: "fr.sebus.fasttrackultra.app")
     private var aEnvoyer: Table?, envoiEnCours = false
     private var connue: Table?          // dernière table commune à l'app et au pilote
+    private var effetConnu: Data?       // de même pour l'effet
+    private var effetAEnvoyer: Data?
+    private var effetRegle = false      // tant qu'on n'y a jamais touché, l'effet reste tel que la carte l'a laissé
+    @Published private(set) var effetsPossibles = false
     private var lecture = false
     private var fenetreVisible = true
 
@@ -90,7 +94,7 @@ final class Carte: ObservableObject {
     init(demo: Bool) {
         self.demo = demo
         if demo {
-            situation = .prete; versionInstallee = versionFournie ?? "0.2.0"; mixage = .exemple
+            situation = .prete; effetsPossibles = true; versionInstallee = versionFournie ?? "0.2.1"; mixage = .exemple
             noms = [0: "Guitare", 1: "Voix"]; sorties = [SortieMac(id: 1, uid: "demo", nom: "Haut-parleurs MacBook Pro", integree: true)]; volumeMac = 0.3
             scenes = [SceneGardee(nom: "Répétition", mixage: mixage), SceneGardee(nom: "Prise de voix", mixage: mixage.ecouteLogiciel())]
             etat = Etat(texte: "actif=1 reel=48004.60 perdus=0 reprises=0 tardives=0 points_refuses=0")
@@ -100,6 +104,7 @@ final class Carte: ObservableObject {
             sortieVoulue = lire("sortie") ?? ""
             scenes = lire("scenes") ?? []; noms = lire("noms") ?? [:]
             if let m: Mixage = lire("mixage"), m.voies.count == 4, m.voies.allSatisfy({ $0.count == Tranche.toutes.count }) { mixage = m }
+            effetRegle = lire("effetRegle") ?? false
             chercher()
             for s in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice,
                       kAudioHardwarePropertyServiceRestarted] {
@@ -136,7 +141,7 @@ final class Carte: ObservableObject {
         sorties = SortieMac.toutes()
         if ensembleActif, trouve != id || !sorties.contains(where: { $0.uid == ensemble.sortie?.uid }) { couperEnsemble() }
         if trouve != id {
-            arreterLecture(); id = trouve; etat = Etat(); niveaux.vider(); connue = nil
+            arreterLecture(); id = trouve; etat = Etat(); niveaux.vider(); connue = nil; effetConnu = nil
         }
         guard trouve != kAudioObjectUnknown else {
             situation = versionInstallee == nil ? .piloteAbsent : .debranchee
@@ -144,6 +149,7 @@ final class Carte: ObservableObject {
         }
         var t = adresse(code("ftuT"))
         guard AudioObjectHasProperty(id, &t) else { situation = .piloteAncien; return }
+        var f = adresse(code("ftuF")); effetsPossibles = AudioObjectHasProperty(id, &f)
         situation = .prete
         relire()
         if fenetreVisible { demarrerLecture() }
@@ -158,6 +164,14 @@ final class Carte: ObservableObject {
         entreeMac = lireValeur(systeme, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) == id
         if let s = lireObjet(id, code("ftuE")) as? String { let e = Etat(texte: s); if e != etat { etat = e } }
         if aEnvoyer == nil, !envoiEnCours, let d = lireObjet(id, code("ftuT")) as? Data, let t = Table(d), t != connue { accorder(t) }
+        if effetsPossibles, effetAEnvoyer == nil, !envoiEnCours, let d = lireObjet(id, code("ftuF")) as? Data, d != effetConnu { accorderEffet(d) }
+    }
+    /// Comme pour la table : ce que le pilote a gardé l'emporte, sauf s'il n'a encore rien reçu.
+    private func accorderEffet(_ d: Data) {
+        effetConnu = d
+        guard let e = Effet(d) else { if effetRegle { envoyer() }; return }
+        effetRegle = true; garder(true, "effetRegle")
+        if mixage.effet.donnees != d { mixage.effet = e; garder(mixage, "mixage") }
     }
 
     // MARK: Niveaux
@@ -227,7 +241,8 @@ final class Carte: ObservableObject {
         let premiere = connue == nil
         connue = t
         if mixage.table != t {
-            mixage = Mixage(t); garder(mixage, "mixage"); ensemble.recopie.regler(mixage.table)
+            var m = Mixage(t); m.effet = mixage.effet
+            mixage = m; garder(mixage, "mixage"); ensemble.recopie.regler(mixage.table)
             if premiere && mixage.table != t { envoyer() }      // fixe les points du Mac que la carte seule connaissait
         }
     }
@@ -237,6 +252,7 @@ final class Carte: ObservableObject {
         var m = mixage; f(&m); m.fixer()
         guard m != mixage else { return }
         historique.noter(mixage, geste: geste)
+        if m.effet != mixage.effet, !effetRegle { effetRegle = true; if !demo { garder(true, "effetRegle") } }
         mixage = m; envoyer()
     }
     func finGeste() { historique.finir() }
@@ -249,8 +265,11 @@ final class Carte: ObservableObject {
         var t = mixage.table
         ensemble.recopie.regler(t)
         if let p = essaiSortie { t[p * 2, 8 + p * 2] = 0; t[p * 2 + 1, 9 + p * 2] = 0 }      // le bip passe même si le Mac est coupé
-        guard t != connue || aEnvoyer != nil else { return }
-        connue = t; aEnvoyer = t
+        if t != connue || aEnvoyer != nil { connue = t; aEnvoyer = t }
+        if effetsPossibles, effetRegle {
+            let e = mixage.effet.donnees
+            if e != effetConnu || effetAEnvoyer != nil { effetConnu = e; effetAEnvoyer = e }
+        }
         envoyerSuite()
     }
 
@@ -275,11 +294,13 @@ final class Carte: ObservableObject {
 
     // Pendant un geste, seules la table en cours d'envoi et la dernière voulue comptent.
     private func envoyerSuite() {
-        guard !envoiEnCours, let t = aEnvoyer else { return }
-        aEnvoyer = nil; envoiEnCours = true
-        let id = self.id, s = code("ftuT"), d = t.donnees
+        guard !envoiEnCours, aEnvoyer != nil || effetAEnvoyer != nil else { return }
+        let id = self.id, t = aEnvoyer?.donnees, e = effetAEnvoyer
+        aEnvoyer = nil; effetAEnvoyer = nil; envoiEnCours = true
         file.async {
-            let ok = ecrireObjet(id, s, d as NSData)
+            var ok = true
+            if let t { ok = ecrireObjet(id, code("ftuT"), t as NSData) }
+            if let e { ok = ecrireObjet(id, code("ftuF"), e as NSData) && ok }
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.envoiEnCours = false
                 if !ok { self.message = "La carte n'a pas accepté le réglage. Débranchez puis rebranchez son câble USB." }

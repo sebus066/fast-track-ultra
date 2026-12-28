@@ -57,6 +57,17 @@ import Foundation
         let vieux = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(m)) as! [String: Any]
         verifier("un mixage enregistre avant cette version se relit", (try? JSONDecoder().decode(Mixage.self, from: JSONSerialization.data(withJSONObject: vieux.filter { $0.key == "voies" }))) == m)
 
+        var e = Effet(); e.programme = 7; e.envois[0] = -6; e.envois[8] = -3; e.retours = [-6, nil]
+        func v(_ e: Effet) -> [Int16] { e.donnees.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) } }
+        verifier("effet eteint : aucun retour, les reglages restent", v(e)[20...].allSatisfy { $0 == coupe } && v(e)[4] == -1536)
+        e.actif = true
+        verifier("effet allume : chaque valeur a sa place", v(e).count == 24 && v(e)[0] == 7 && v(e)[4] == -1536 && v(e)[12] == -768 && v(e)[13] == -768
+                 && Array(v(e)[20...]) == [-1536, -1536, coupe, coupe] && v(e)[11] == coupe)
+        verifier("l'effet garde par le pilote se relit", Effet(e.donnees) == e && Effet(Data(repeating: 0xff, count: 10)) == nil
+                 && Effet([Int16](repeating: Effet.neutre, count: 24).withUnsafeBytes { Data($0) }) == nil)
+        var me = m; me.effet = e
+        verifier("l'effet suit les scenes et ne touche pas a la table", (try? JSONDecoder().decode(Mixage.self, from: JSONEncoder().encode(me))) == me && me.table == m.table && me != m)
+
         let b = Bip(), n = 48000 * 2; var son = [Float](repeating: 0, count: n * 8)
         b.lancer(paire: 1, hz: 48000)
         son.withUnsafeMutableBufferPointer { p in for i in stride(from: 0, to: n, by: 512) { b.remplir(p.baseAddress! + i * 8, voies: 8, trames: min(512, n - i)) } }

@@ -17,12 +17,13 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
     NSApp.setActivationPolicy(.accessory); f.setFrameOrigin(NSPoint(x: -4000, y: -4000)); f.orderFrontRegardless()
     attendre(0.8)
 
-    func poster(_ t: NSEvent.EventType, _ x: Double, _ y: Double) {
-        NSApp.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: v.bounds.height - y), modifierFlags: [],
+    func evenement(_ t: NSEvent.EventType, _ x: Double, _ y: Double) -> NSEvent {
+        NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: v.bounds.height - y), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+            eventNumber: 0, clickCount: 1, pressure: 1)!
     }
-    func souris(_ t: NSEvent.EventType, _ x: Double, _ y: Double) { poster(t, x, y); traiter() }
+    // Remis directement à l'app : la file d'événements de macOS ne livre rien quand l'écran est verrouillé.
+    func souris(_ t: NSEvent.EventType, _ x: Double, _ y: Double) { NSApp.sendEvent(evenement(t, x, y)); traiter() }
     func traiter() {
         while let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
     }
@@ -31,8 +32,12 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
         for i in 1...10 { let k = Double(i) / 10; souris(.leftMouseDragged, x + (x2 - x) * k, y + (y2 - y) * k) }
         souris(.leftMouseUp, x2, y2); attendre(0.1)
     }
-    // Le relâchement est posté d'avance : un interrupteur de macOS l'attend avant de rendre la main.
-    func clic(_ x: Double, _ y: Double) { poster(.leftMouseDown, x, y); poster(.leftMouseUp, x, y); traiter(); attendre(0.1) }
+    // Un interrupteur de macOS attend le relâchement dans la file d'événements : on l'actionne par sa propre commande.
+    func clic(_ x: Double, _ y: Double) {
+        if let b = f.contentView?.superview?.hitTest(NSPoint(x: x, y: v.bounds.height - y)) as? NSSwitch { b.performClick(nil) }
+        else { souris(.leftMouseDown, x, y); souris(.leftMouseUp, x, y) }
+        attendre(0.1)
+    }
     func image(_ nom: String) {
         attendre(0.3); v.layoutSubtreeIfNeeded()
         let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * 2, pixelsHigh: Int(v.bounds.height) * 2, bitsPerSample: 8,
@@ -70,7 +75,10 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
     clic(54, 697); taper("-6,5")
     verifier("taper -6,5 dans la case regle le niveau", voie(0, 0).db == -6.5, "\(voie(0, 0).db ?? 0)")
     clic(54, 697); glisser(39, 345, 39, 760)
-    verifier("une case ouverte ne bloque pas le curseur, tout en bas : minimum", voie(0, 0).db == nil)
+    // Ici l'app remet elle-même le clic dans la file de macOS, fermée quand l'écran est verrouillé.
+    let verrouille = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    if verrouille { print("  NON ESSAYE  une case ouverte ne bloque pas le curseur (ecran verrouille)"); glisser(39, 345, 39, 760) }
+    else { verifier("une case ouverte ne bloque pas le curseur, tout en bas : minimum", voie(0, 0).db == nil) }
     glisser(39, 661, 39, 200)
     verifier("tout en haut : 0 dB", voie(0, 0).db == 0)
     c.niveaux.recevoir([1] + Array(repeating: 0, count: 15))
@@ -103,6 +111,13 @@ final class FenetreActive: NSWindow { override var isKeyWindow: Bool { true }; o
     clic(136, 360)
     clic(505, 160); image("prises-midi")
     clic(760, 135); image("prises-entree")
+    let fx = c.mixage.effet
+    clic(468, 26); attendre(0.3)
+    clic(36, 86)
+    verifier("l'effet s'allume", c.mixage.effet.actif && !fx.actif)
+    image("effets")
+    c.annuler()
+    verifier("Annuler l'eteint", c.mixage.effet == fx)
     c.aInstaller = true; image("installer"); c.aInstaller = false
     c.situation = .piloteAbsent; image("pilote-absent")
     c.situation = .debranchee; image("debranchee")

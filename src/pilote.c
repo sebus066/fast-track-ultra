@@ -13,12 +13,13 @@
 #include <string.h>
 
 enum { ID_CARTE = 2, ID_ENTREE = 3, ID_SORTIE = 4 };
-enum { PROP_ETAT = 'ftuE', PROP_ECOUTE = 'ftuD', PROP_TABLE = 'ftuT', PROP_NIVEAUX = 'ftuN' };
+enum { PROP_ETAT = 'ftuE', PROP_ECOUTE = 'ftuD', PROP_TABLE = 'ftuT', PROP_NIVEAUX = 'ftuN', PROP_EFFETS = 'ftuF' };
 #define UID_CARTE  CFSTR("fr.sebus.fasttrackultra:0763:2080")
 #define UID_MODELE CFSTR("fr.sebus.fasttrackultra:modele")
 #define CLE_FREQUENCE CFSTR("frequence")
 #define CLE_ECOUTE    CFSTR("ecoute")       // version 0.1.3 seulement
 #define CLE_TABLE     CFSTR("table")
+#define CLE_EFFETS    CFSTR("effets")
 
 static const Float64 FREQUENCES[] = { 44100, 48000, 88200, 96000 };
 enum { NB_FREQUENCES = 4 };
@@ -32,6 +33,7 @@ static uint64_t g_registre;                   // identifiant IOKit de la carte b
 static int g_clients;
 static bool g_demarre;
 static Table g_table;                         // table de mixage voulue, gardée d'une session à l'autre
+static Effets g_effets;                       // réverbération et écho, de même
 // Lisibles sans verrou
 static _Atomic(Moteur *) g_moteur;
 static _Atomic bool g_present;
@@ -104,6 +106,20 @@ static bool table_valide(CFTypeRef d, Table t)
     return true;
 }
 
+static bool effets_valides(CFTypeRef d, Effets e)
+{
+    if (!d || CFGetTypeID(d) != CFDataGetTypeID() || CFDataGetLength(d) != sizeof(Effets)) return false;
+    memcpy(e, CFDataGetBytePtr(d), sizeof(Effets));
+    return moteur_effets_valides(e);
+}
+
+// Sous g_verrou.
+static void appliquer_effets(Moteur *m)
+{
+    kern_return_t r = moteur_effets(m, g_effets);
+    if (r) os_log_error(journal(), "effets : 0x%x", r);
+}
+
 // Sous g_verrou. La table se règle sans démarrer le son : aucun logiciel n'a besoin d'être ouvert.
 static void appliquer_table(Moteur *m)
 {
@@ -145,6 +161,7 @@ static void brancher(io_service_t carte, int essai)
         Moteur *m = moteur_ouvrir(carte, &r);
         if (m) {
             appliquer_table(m);
+            appliquer_effets(m);
             g_registre = id;
             atomic_store(&g_moteur, m);
             atomic_store(&g_present, true);
@@ -259,7 +276,7 @@ typedef struct {
     union {
         UInt32 u32[16]; Float64 f64; CFTypeRef texte; AudioObjectID ids[4];
         AudioStreamBasicDescription format; AudioStreamRangedDescription formats[NB_FREQUENCES];
-        AudioValueRange plages[NB_FREQUENCES]; AudioServerPlugInCustomPropertyInfo perso[4];
+        AudioValueRange plages[NB_FREQUENCES]; AudioServerPlugInCustomPropertyInfo perso[5];
         UInt8 disposition[offsetof(AudioChannelLayout, mChannelDescriptions)
                           + FTU_VOIES * sizeof(AudioChannelDescription)];
     } v;
@@ -361,11 +378,12 @@ static OSStatus lire_carte(const AudioObjectPropertyAddress *a, Valeur *x)
     case kAudioObjectPropertyCustomPropertyInfoList:
         x->v.perso[0] = (AudioServerPlugInCustomPropertyInfo){ PROP_ETAT,
             kAudioServerPlugInCustomPropertyDataTypeCFString, kAudioServerPlugInCustomPropertyDataTypeNone };
-        for (int i = 1; i < 4; i++) x->v.perso[i] = x->v.perso[0];
+        for (int i = 1; i < 5; i++) x->v.perso[i] = x->v.perso[0];
         x->v.perso[1].mSelector = PROP_ECOUTE;
         x->v.perso[2].mSelector = PROP_TABLE;
         x->v.perso[3].mSelector = PROP_NIVEAUX;
-        x->v.perso[2].mPropertyDataType = x->v.perso[3].mPropertyDataType
+        x->v.perso[4].mSelector = PROP_EFFETS;
+        x->v.perso[2].mPropertyDataType = x->v.perso[3].mPropertyDataType = x->v.perso[4].mPropertyDataType
             = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
         x->element = sizeof x->v.perso[0]; x->taille = sizeof x->v.perso; return 0;
     case PROP_ECOUTE:
@@ -373,6 +391,12 @@ static OSStatus lire_carte(const AudioObjectPropertyAddress *a, Valeur *x)
     case PROP_TABLE: {
         pthread_mutex_lock(&g_verrou);
         CFDataRef d = CFDataCreate(NULL, (const UInt8 *)g_table, sizeof(Table));
+        pthread_mutex_unlock(&g_verrou);
+        return v_texte(x, d);
+    }
+    case PROP_EFFETS: {
+        pthread_mutex_lock(&g_verrou);
+        CFDataRef d = CFDataCreate(NULL, (const UInt8 *)g_effets, sizeof(Effets));
         pthread_mutex_unlock(&g_verrou);
         return v_texte(x, d);
     }
@@ -442,7 +466,8 @@ static Boolean P_Existe(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pi
 
 static bool modifiable(AudioObjectID id, AudioObjectPropertySelector s)
 {
-    if (id == ID_CARTE) return s == kAudioDevicePropertyNominalSampleRate || s == PROP_ECOUTE || s == PROP_TABLE;
+    if (id == ID_CARTE) return s == kAudioDevicePropertyNominalSampleRate || s == PROP_ECOUTE || s == PROP_TABLE
+        || s == PROP_EFFETS;
     if (id == ID_ENTREE || id == ID_SORTIE)
         return s == kAudioStreamPropertyIsActive || s == kAudioStreamPropertyVirtualFormat
             || s == kAudioStreamPropertyPhysicalFormat;
@@ -502,6 +527,30 @@ static OSStatus demander_frequence(Float64 hz)
     return 0;
 }
 
+// Un curseur qu'on fait glisser écrit souvent : un seul enregistrement, une fois le geste calmé. Prend `d`.
+static void garder(CFStringRef cle, CFDataRef d, _Atomic uint32_t *tour)
+{
+    uint32_t ce_tour = atomic_fetch_add(tour, 1) + 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), g_file, ^{
+        if (atomic_load(tour) == ce_tour) g_hote->WriteToStorage(g_hote, cle, d);
+        CFRelease(d);
+    });
+}
+
+static OSStatus changer_effets(const Effets e)
+{
+    static _Atomic uint32_t tour;
+    pthread_mutex_lock(&g_verrou);
+    memcpy(g_effets, e, sizeof(Effets));
+    CFDataRef d = CFDataCreate(NULL, (const UInt8 *)g_effets, sizeof(Effets));
+    Moteur *m = atomic_load(&g_moteur);
+    if (m && atomic_load(&g_present)) appliquer_effets(m);
+    pthread_mutex_unlock(&g_verrou);
+    garder(CLE_EFFETS, d, &tour);
+    prevenir(ID_CARTE, PROP_EFFETS);
+    return 0;
+}
+
 // `table` : nouvelle table, ou NULL pour appliquer le raccourci `mode`.
 static OSStatus changer_table(const int16_t (*table)[FTU_SOURCES], int mode)
 {
@@ -511,13 +560,8 @@ static OSStatus changer_table(const int16_t (*table)[FTU_SOURCES], int mode)
     Moteur *m = atomic_load(&g_moteur);
     if (m && atomic_load(&g_present)) appliquer_table(m);
     pthread_mutex_unlock(&g_verrou);
-    // Un curseur qu'on fait glisser écrit souvent : un seul enregistrement, une fois le geste calmé.
     static _Atomic uint32_t tour;
-    uint32_t ce_tour = atomic_fetch_add(&tour, 1) + 1;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), g_file, ^{
-        if (atomic_load(&tour) == ce_tour) g_hote->WriteToStorage(g_hote, CLE_TABLE, d);
-        CFRelease(d);
-    });
+    garder(CLE_TABLE, d, &tour);
     prevenir(ID_CARTE, PROP_TABLE);
     prevenir(ID_CARTE, PROP_ECOUTE);
     return 0;
@@ -540,6 +584,11 @@ static OSStatus P_Ecrire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t p
         if (taille != sizeof(CFTypeRef)) return kAudioHardwareBadPropertySizeError;
         Table t;
         return table_valide(*(const CFTypeRef *)src, t) ? changer_table(t, 0) : kAudioHardwareIllegalOperationError;
+    }
+    if (id == ID_CARTE && a->mSelector == PROP_EFFETS) {
+        if (taille != sizeof(CFTypeRef)) return kAudioHardwareBadPropertySizeError;
+        Effets e;
+        return effets_valides(*(const CFTypeRef *)src, e) ? changer_effets(e) : kAudioHardwareIllegalOperationError;
     }
     if (id == ID_CARTE)
         return taille == sizeof(Float64) ? demander_frequence(*(const Float64 *)src) : kAudioHardwareBadPropertySizeError;
@@ -683,6 +732,11 @@ static OSStatus P_Initialiser(AudioServerPlugInDriverRef p, AudioServerPlugInHos
     if (v) CFRelease(v);
     v = NULL;
     if (!gardee && !hote->CopyFromStorage(hote, CLE_ECOUTE, &v) && ecoute_nommee(v) >= 0) regler_entrees(ecoute_nommee(v));
+    if (v) CFRelease(v);
+    v = NULL;
+    Effets e;
+    bool connus = !hote->CopyFromStorage(hote, CLE_EFFETS, &v) && effets_valides(v, e);
+    for (int i = 0; i < FTU_EFFETS; i++) g_effets[i] = connus ? e[i] : FTU_NEUTRE;
     if (v) CFRelease(v);
     g_file = dispatch_queue_create("fr.sebus.fasttrackultra.usb", DISPATCH_QUEUE_SERIAL);
     dispatch_async(g_file, ^{ surveiller(); });
