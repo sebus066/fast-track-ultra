@@ -8,6 +8,7 @@
 - Page Effets : les six réverbérations et les deux échos de la carte, avec volume, durée, répétitions, dosage par source
   et par casque. Le pilote garde ces réglages et les renvoie à la carte après une coupure. À confirmer à l'oreille.
 - L'effet s'entend au choix dans les casques, sur le Mac ou les deux. Côté Mac, l'app calcule le sien.
+  À volume plein, il est à peu près aussi fort que le son direct, et ses crêtes sont arrondies au lieu de saturer.
 - Les scènes et l'annulation comprennent aussi l'effet.
 
 ## 0.2.0 (28 décembre 2026)

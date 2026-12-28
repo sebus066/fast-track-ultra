@@ -127,7 +127,7 @@ final class Recopie {
                     for c in 0..<n where cote + c < 2 {
                         var v: Float = 0
                         for k in 0..<8 { v += src[i * pasE + k] * courant[(cote + c) * 8 + k] }
-                        if avecEffet && i < EffetMac.trames { v += cote + c == 0 ? effet.gauche[i] : effet.droite[i] }
+                        if avecEffet && i < EffetMac.trames { v = EffetMac.arrondir(v + (cote + c == 0 ? effet.gauche[i] : effet.droite[i])) }
                         v = max(-1, min(1, v))
                         dst[i * n + c] = v
                         crete[1] = max(crete[1], abs(v))

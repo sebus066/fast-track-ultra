@@ -5,10 +5,17 @@ import Foundation
 final class EffetMac {
     /// Grandeur de la pièce, durée la plus courte et la plus longue (s), adoucissement des aigus, retard du premier écho (s).
     private static let pieces: [(taille: Double, court: Double, long: Double, doux: Float, avance: Double)] = [
-        (0.6, 0.2, 0.9, 0.45, 0.003), (0.8, 0.3, 1.3, 0.35, 0.006), (1.0, 0.4, 1.9, 0.3, 0.010),
-        (1.35, 0.8, 3.2, 0.35, 0.020), (1.75, 1.0, 5.0, 0.3, 0.032), (0.9, 0.5, 3.0, 0.08, 0)]
+        (0.6, 0.3, 2.0, 0.25, 0.003), (0.8, 0.4, 2.8, 0.22, 0.006), (1.0, 0.5, 3.6, 0.2, 0.010),
+        (1.35, 0.9, 6.0, 0.22, 0.020), (1.75, 1.2, 9.0, 0.2, 0.032), (0.9, 0.6, 5.0, 0.05, 0)]
     private static let peignes = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617], passes = [556, 441, 341, 225]     // à 44,1 kHz
     static let trames = 8192
+    /// À −6 dB et volume plein, l'effet est au moins aussi fort que le son direct ; le haut des curseurs le fait passer devant.
+    private static let force: Float = 0.18, forceEcho: Float = 2.7
+    /// Arrondit ce qui dépasse 0,7 au lieu de le couper net : un effet fort ne grésille pas.
+    static func arrondir(_ v: Float) -> Float {
+        let a = abs(v)
+        return a <= 0.7 ? v : (v < 0 ? -1 : 1) * (0.7 + 0.3 * tanhf((a - 0.7) / 0.3))
+    }
     private static let P = 8192, Q = 2048, L = 131072        // places : peigne, passe-tout, ligne de retard
 
     private static func memoire(_ n: Int) -> UnsafeMutablePointer<Float> {
@@ -21,7 +28,7 @@ final class EffetMac {
     private let envoi = memoire(8), envoiCourant = memoire(8)
     private var programme = 0, duree = 64, repetition = 38, niveau: Float = 0
     private var enCours = -1, dureeCourante = -1, niveauCourant: Float = 0, ouverture: Float = 0
-    private var tete = 0, retard = 0.0, avance = 0, entree: Float = 0, vide = true
+    private var tete = 0, retard = 0.0, vitesse = 0.0, avance = 0, entree: Float = 0, vide = true
     private var hz = 48000.0
 
     init() { longueur.initialize(repeating: 1, count: 24); place.initialize(repeating: 0, count: 24) }
@@ -46,7 +53,7 @@ final class EffetMac {
         vide = true; ouverture = 0
     }
     private func changerProgramme(_ p: Int) {
-        vider(); enCours = p; dureeCourante = -1; retard = Self.temps(duree) * hz
+        vider(); enCours = p; dureeCourante = -1; retard = Self.temps(duree) * hz; vitesse = 0
         guard p < 6 else { return }
         let k = hz / 44100, t = Self.pieces[p]
         for i in 0..<16 { longueur[i] = min(Self.P, Int(Double(Self.peignes[i % 8]) * k * t.taille) + (i >= 8 ? Int(23 * k) : 0)); place[i] = 0 }
@@ -58,7 +65,7 @@ final class EffetMac {
         guard enCours < 6 else { return }
         let t = Self.pieces[enCours], s = t.court * pow(t.long / t.court, Double(duree) / 127)
         for i in 0..<16 { retour[i] = Float(pow(10, -3 * Double(longueur[i]) / (hz * s))) }
-        entree = 0.045 * Float(sqrt(1 - Double(retour[3] * retour[3])))      // même force quelle que soit la durée
+        entree = Self.force * Float(sqrt(1 - Double(retour[3] * retour[3])))      // même force quelle que soit la durée
     }
 
     /// Remplit `gauche` et `droite`. Fil du son : ni verrou, ni mémoire demandée. Rend faux s'il n'y a rien à ajouter.
@@ -72,9 +79,9 @@ final class EffetMac {
         if duree != dureeCourante { changerDuree() }
         vide = false
         let ouvre: Float = programme == enCours ? 1 : 0             // on ferme avant de changer d'effet, sans claquement
-        let douceur = Float(1 - exp(-1 / (0.004 * hz))), M = Self.L - 1
+        let douceur = Float(1 - exp(-1 / (0.012 * hz))), M = Self.L - 1
         let but = Self.temps(duree) * hz, glisse = 1 - exp(-1 / (0.08 * hz))
-        let garde = Float(repetition) / 127 * 0.85, sombre: Float = enCours == 7 ? 0.45 : 0.1
+        let garde = Float(repetition) / 127 * 0.92, sombre: Float = enCours == 7 ? 0.45 : 0.1
         let doux = enCours < 6 ? Self.pieces[enCours].doux : 0
         for i in 0..<n {
             ouverture += (ouvre - ouverture) * douceur
@@ -84,13 +91,15 @@ final class EffetMac {
             x *= ouverture                                          // sinon l'écho répéterait un départ brusque
             let force = niveauCourant * ouverture
             if enCours >= 6 {
-                retard += (but - retard) * glisse
+                // Comme une bande qu'on ralentit : la hauteur glisse, sans à-coup.
+                vitesse += (max(-0.5, min(0.5, (but - retard) * glisse)) - vitesse) * Double(douceur)
+                retard += vitesse
                 let r = Double(tete) - retard, b = r.rounded(.down), f = Float(r - b), j = Int(b)
                 let y = ligne[j & M] * (1 - f) + ligne[(j + 1) & M] * f
                 grave[16] = y + (grave[16] - y) * sombre
-                ligne[tete & M] = x + grave[16] * garde
+                ligne[tete & M] = Self.arrondir(x + grave[16] * garde)
                 tete += 1
-                gauche[i] = grave[16] * force; droite[i] = grave[16] * force
+                gauche[i] = grave[16] * force * Self.forceEcho; droite[i] = gauche[i]
             } else {
                 ligne[tete & M] = x
                 let e = ligne[(tete - avance) & M] * entree
