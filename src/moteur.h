@@ -26,6 +26,9 @@ typedef struct {
     double   frequence;         // fréquence réelle mesurée, en Hz
     double   retard_max_us;     // pire retard de réveil du moteur
     double   gigue_max_us;      // pire écart entre horloge lissée et mesure
+    uint64_t octets_sortie;     // octets que l'USB confirme avoir envoyés
+    float    crete[FTU_VOIES];  // plus fort niveau envoyé sur chaque sortie (0 à 1)
+    int      voies_ouvertes;    // sorties reliées au son du Mac dans la table de mixage interne
 } MoteurEtat;
 
 bool     moteur_frequence_valide(double hz);
@@ -37,6 +40,10 @@ void     moteur_fermer(Moteur *m);
 // Bloque jusqu'à ce que l'horloge de la carte soit calée (ou échec).
 kern_return_t moteur_demarrer(Moteur *m, uint32_t hz, int file_ms);
 void     moteur_arreter(Moteur *m);
+// Règle un point de la table de mixage interne. `source` : 1 à 8 = entrées, 9 à 16 = son du Mac.
+// Volatile : la carte l'oublie quand elle n'est plus alimentée, et ne permet pas de le relire.
+enum { FTU_COUPE = -32768 };    // sinon, gain en 1/256 dB, 0 au plus
+kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain);
 bool     moteur_vivant(const Moteur *m);
 
 // Appelables depuis un fil temps réel : ni verrou, ni allocation.

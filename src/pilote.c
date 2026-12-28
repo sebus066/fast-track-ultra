@@ -167,9 +167,12 @@ static CFStringRef texte_etat(void)
     if (m) moteur_etat(m, &e);
     CFStringRef s = CFStringCreateWithFormat(NULL, NULL,
         CFSTR("present=%d actif=%d clients=%d hz=%u reel=%.2f recu=%llu perdus=%llu reprises=%llu "
-              "tardives=%llu vides=%llu retard_max_us=%.0f gigue_max_us=%.0f"),
+              "tardives=%llu vides=%llu retard_max_us=%.0f gigue_max_us=%.0f "
+              "octets_sortie=%llu voies_ouvertes=%d cretes=%.4f/%.4f/%.4f/%.4f/%.4f/%.4f/%.4f/%.4f"),
         atomic_load(&g_present), g_demarre, g_clients, atomic_load(&g_hz), e.frequence, e.trames_entree,
-        e.paquets_perdus, e.reprises, e.trames_tardives, e.lectures_vides, e.retard_max_us, e.gigue_max_us);
+        e.paquets_perdus, e.reprises, e.trames_tardives, e.lectures_vides, e.retard_max_us, e.gigue_max_us,
+        e.octets_sortie, e.voies_ouvertes, e.crete[0], e.crete[1], e.crete[2], e.crete[3], e.crete[4],
+        e.crete[5], e.crete[6], e.crete[7]);
     pthread_mutex_unlock(&g_verrou);
     return s;
 }

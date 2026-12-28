@@ -32,3 +32,37 @@ desinstaller:
 	./scripts/desinstaller.sh
 
 .PHONY: installer desinstaller
+
+build/bip: essais/bip.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework AudioToolbox -framework CoreFoundation -o $@
+
+build/etat: essais/etat.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework CoreAudio -framework CoreFoundation -o $@
+
+bip: build/bip
+	./build/bip
+
+etat: build/etat
+	./build/etat
+
+.PHONY: bip etat
+
+build/niveau: essais/niveau.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework AudioToolbox -framework CoreFoundation -o $@
+
+niveau: build/niveau
+	./build/niveau
+
+.PHONY: niveau
+
+build/midi: essais/midi.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework CoreMIDI -framework CoreFoundation -o $@
+
+midi: build/midi
+	./build/midi
+
+.PHONY: midi

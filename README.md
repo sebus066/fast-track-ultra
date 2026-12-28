@@ -6,21 +6,23 @@ extension noyau Intel, qui ne se charge plus.
 
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
-> **En développement (0.1.0).** Le pilote passe ses essais hors du système, en silence.
-> Il n'a pas encore été installé dans macOS, ni écouté, ni mesuré avec un câble.
-> Baissez les volumes de la carte avant le premier essai.
+> **En développement (0.1.1).** L'enregistrement fonctionne : une guitare sur l'entrée 1 a été
+> jouée dans Ableton Live 12 sur un Mac Apple Silicon (macOS 26.1). Le son par les sorties de la
+> carte n'a pas encore été entendu. Baissez les volumes de la carte avant le premier essai.
 
-## Ce qui est prévu et ce qui est vérifié
+## Ce qui est vérifié
 
 | | État |
 |---|---|
-| 8 entrées et 8 sorties, 24 bits | flux USB vérifié dans les deux sens, sans perte sur des essais de quelques secondes |
-| 44,1 / 48 / 88,2 / 96 kHz | vérifié sur la carte |
+| Entrée 1, dans Ableton Live | vérifié à l'écoute, 44,1 kHz, tampon de 128, sans paquet perdu pendant environ 4 minutes |
+| Sorties de la carte, casques compris | données envoyées sans erreur USB, mais son pas encore entendu |
+| 44,1 / 48 / 88,2 / 96 kHz | flux vérifié dans les deux sens sur des essais de quelques secondes |
 | Tampons de 64 trames | vérifié par simulation de l'hôte à 44,1, 48 et 96 kHz |
-| Branchement à chaud | écrit, pas encore essayé |
-| Son réel, latence mesurée | à faire |
-| MIDI | la carte est conforme à la norme USB MIDI ; à essayer |
-| Table de mixage interne | à faire |
+| Entrées 3 à 6 | pas encore essayées (bloc secteur nécessaire) |
+| Branchement à chaud, longues sessions | pas encore essayés |
+| Latence mesurée par câble | à faire |
+| MIDI | port reconnu par macOS sans pilote ; pas encore essayé avec des notes |
+| Table de mixage interne | le pilote relie chaque voie du Mac à la sortie de même numéro ; pas encore d'app de réglage |
 | Fast Track Ultra 8R | non prise en charge |
 
 ## Alimentation
@@ -49,7 +51,20 @@ sécurité du Mac et ne touche jamais au micrologiciel de la carte.
   reçu : la carte reste maîtresse de l'horloge et les deux sens partagent une même ligne de temps.
 - `src/pilote.c` présente la carte à Core Audio (AudioServerPlugIn).
 - `essais/essai_moteur.c` et `essais/essai_pilote.c` vérifient chaque partie sans rien
-  installer et n'envoient que du silence. `make essai` lance le second, carte branchée.
+  installer et n'envoient que du silence. `make essai` lance le second, carte branchée et
+  pilote non installé (sinon, il occupe déjà la carte).
+
+## Outils, une fois le pilote installé
+
+| Commande | Effet |
+|---|---|
+| `make niveau` | affiche le niveau de chaque entrée pendant 20 s |
+| `make etat` | affiche les compteurs du pilote et la sortie choisie dans macOS |
+| `make bip` | joue des bips doux sur les sorties 1 et 2 de la carte |
+| `make midi` | liste les ports MIDI et compte les notes reçues pendant 10 s |
+
+Pour écouter une entrée sur les haut-parleurs du Mac, choisissez dans le logiciel de musique
+la Fast Track Ultra en entrée et le Mac en sortie, puis activez l'écoute de la piste.
 
 ## Remerciements
 

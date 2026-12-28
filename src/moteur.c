@@ -36,7 +36,7 @@ typedef struct {
 } Transfert;
 
 struct Moteur {
-    Interface sortie, entree;
+    Interface sortie, entree, commande;  // commande : table de mixage, facultative
     UInt8 tuyau_sortie, tuyau_entree;
     Transfert tx[FILE_MAX], rx[FILE_ENTREE];
 
@@ -63,6 +63,9 @@ struct Moteur {
     _Atomic int64_t recu, envoye;      // positions publiées
     _Atomic uint64_t perdus, reprises, tardives, vides;
     _Atomic double frequence, retard_max, gigue_max;
+    _Atomic uint64_t octets_sortie;
+    _Atomic float crete[FTU_VOIES];
+    _Atomic int voies_ouvertes;
 
     // Repère publié, protégé par un compteur pair/impair
     _Atomic uint32_t version;
@@ -178,15 +181,24 @@ static bool soumettre_sortie(Moteur *m, const int tailles[MICRO])
 
     UInt8 *p = t->octets;
     int64_t s = m->pos_sortie;
+    float crete[FTU_VOIES] = { 0 };
     for (int i = 0; i < MICRO; i++) {
         for (int k = 0; k < tailles[i]; k++, s++) {
             float *f = &m->anneau_sortie[(s & MASQUE) * FTU_VOIES];
-            for (int v = 0; v < FTU_VOIES; v++, p += 3) { ecrire24(p, f[v]); f[v] = 0; }
+            for (int v = 0; v < FTU_VOIES; v++, p += 3) {
+                ecrire24(p, f[v]);
+                float n = fabsf(lire24(p));       // relu dans la mémoire USB elle-même
+                if (n > crete[v]) crete[v] = n;
+                f[v] = 0;
+            }
         }
         t->paquets[i].frStatus = kIOReturnInvalid;
         t->paquets[i].frReqCount = (UInt16)(tailles[i] * OCTETS_TRAME);
         t->paquets[i].frActCount = 0;
     }
+    for (int v = 0; v < FTU_VOIES; v++)
+        if (crete[v] > atomic_load_explicit(&m->crete[v], memory_order_relaxed))
+            atomic_store_explicit(&m->crete[v], crete[v], memory_order_relaxed);
     m->pos_sortie = s;
     atomic_store_explicit(&m->envoye, s, memory_order_release);
 
@@ -211,8 +223,12 @@ static void fin_sortie(void *ctx, IOReturn r, void *arg)
     t->en_vol = false; m->en_vol--;
     if (m->incident || atomic_load(&m->arret)) { CFRunLoopStop(m->boucle); return; }
     if (r && r != kIOReturnUnderrun) { incident(m); return; }
-    for (int i = 0; i < MICRO; i++)
+    uint64_t octets = 0;
+    for (int i = 0; i < MICRO; i++) {
         if (t->paquets[i].frStatus) atomic_fetch_add(&m->perdus, 1);
+        octets += t->paquets[i].frActCount;
+    }
+    atomic_fetch_add_explicit(&m->octets_sortie, octets, memory_order_relaxed);
 }
 
 static void fin_entree(void *ctx, IOReturn r, void *arg)
@@ -280,6 +296,30 @@ static IOReturn regler_frequence(Interface i, UInt8 point, uint32_t hz)
         .bmRequestType = 0x22, .bRequest = 0x01, .wValue = 0x0100, .wIndex = point,
         .wLength = 3, .pData = d, .noDataTimeout = 500, .completionTimeout = 500 };
     return (*i)->ControlRequestTO(i, 0, &q);
+}
+
+kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain)
+{
+    if (!m->commande) return kIOReturnNotReady;
+    if (sortie < 1 || sortie > 8 || source < 1 || source > 16 || gain > 0) return kIOReturnBadArgument;
+    UInt8 d[2] = { (UInt8)gain, (UInt8)((uint16_t)gain >> 8) };
+    IOUSBDevRequestTO q = {
+        .bmRequestType = 0x21, .bRequest = 0x01, .wValue = (UInt16)(sortie << 8 | source), .wIndex = 0x0500,
+        .wLength = 2, .pData = d, .noDataTimeout = 200, .completionTimeout = 200 };
+    IOReturn r = (*m->commande)->ControlRequestTO(m->commande, 0, &q);
+    return r ? r : q.wLenDone == 2 ? kIOReturnSuccess : kIOReturnUnderrun;
+}
+
+// Relie chaque voie du Mac à la sortie de même numéro ; ne touche pas aux autres points.
+static void ouvrir_voies(Moteur *m)
+{
+    int ok = 0;
+    for (int v = 1; v <= FTU_VOIES; v++) {
+        kern_return_t r = moteur_melange(m, v, FTU_VOIES + v, 0);
+        if (!r) ok++;
+        else if (r == kIOUSBTransactionTimeout) break;
+    }
+    atomic_store(&m->voies_ouvertes, ok);
 }
 
 static UInt8 trouver_tuyau(Interface i, UInt8 sens, UInt8 numero)
@@ -370,6 +410,7 @@ static void *fil_usb(void *ctx)
     bool deja_annonce = false;
     int essais = 0;
     uint64_t fenetre = mach_absolute_time();
+    ouvrir_voies(m);
     IOReturn r = preparer(m);
     while (!r && !atomic_load(&m->arret)) {
         r = lancer_flux(m);
@@ -456,6 +497,7 @@ Moteur *moteur_ouvrir(io_service_t carte, kern_return_t *erreur)
                 ? IORegistryEntryCreateCFProperty(s, CFSTR("bInterfaceNumber"), NULL, 0) : NULL;
             int numero = -1;
             if (n) { CFNumberGetValue(n, kCFNumberIntType, &numero); CFRelease(n); }
+            if (numero == 0) { IOReturn sans_gravite; m->commande = ouvrir_interface(s, &sans_gravite); }
             if (numero == 1) m->sortie = ouvrir_interface(s, &r);
             if (numero == 2) m->entree = ouvrir_interface(s, &r);
             IOObjectRelease(s);
@@ -486,6 +528,7 @@ void moteur_fermer(Moteur *m)
     if (!m) return;
     moteur_arreter(m);
     if (m->en_vol > 0) return;   // le noyau tient encore la mémoire : la garder est plus sûr
+    liberer(m->commande, NULL, 0);
     liberer(m->sortie, m->tx, FILE_MAX);
     liberer(m->entree, m->rx, FILE_ENTREE);
     dispatch_release(m->pret);
@@ -504,6 +547,8 @@ kern_return_t moteur_demarrer(Moteur *m, uint32_t hz, int file_ms)
     atomic_store(&m->perdus, 0); atomic_store(&m->reprises, 0);
     atomic_store(&m->tardives, 0); atomic_store(&m->vides, 0);
     atomic_store(&m->retard_max, 0); atomic_store(&m->gigue_max, 0);
+    atomic_store(&m->octets_sortie, 0);
+    for (int v = 0; v < FTU_VOIES; v++) atomic_store(&m->crete[v], 0);
     if (pthread_create(&m->fil, NULL, fil_usb, m)) return kIOReturnNoResources;
     m->fil_lance = true;
     dispatch_semaphore_wait(m->pret, DISPATCH_TIME_FOREVER);   // borné par les reprises du fil
@@ -561,4 +606,7 @@ void moteur_etat(Moteur *m, MoteurEtat *e)
     e->frequence = atomic_load(&m->frequence);
     e->retard_max_us = atomic_load(&m->retard_max);
     e->gigue_max_us = atomic_load(&m->gigue_max);
+    e->octets_sortie = atomic_load(&m->octets_sortie);
+    e->voies_ouvertes = atomic_load(&m->voies_ouvertes);
+    for (int v = 0; v < FTU_VOIES; v++) e->crete[v] = atomic_load(&m->crete[v]);
 }
