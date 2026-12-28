@@ -107,8 +107,9 @@ boutons de la carte. Elle n'indique pas au Mac s'ils sont actifs, ni si le bloc 
 La synchronisation sur un appareil externe, dont l'entrée S/PDIF a besoin, n'est pas encore gérée.
 
 **Vérifié sur une vraie carte :** l'affichage, les niveaux et le passage du son vers le Mac, sans trou et sans rien émettre.
+**Vérifié à l'oreille :** l'effet calculé par le Mac.
 **Pas encore :** les effets de la carte, dont les commandes viennent du pilote Linux et n'ont été essayées ici que sur une
-carte simulée, ceux du Mac, contrôlés par le calcul seulement, l'écoute double à l'oreille, le son d'essai et les prises MIDI rondes avec un appareil branché.
+carte simulée, l'écoute double à l'oreille, le son d'essai et les prises MIDI rondes avec un appareil branché.
 
 ## S'entendre sans logiciel
 
