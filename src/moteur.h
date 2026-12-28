@@ -45,6 +45,7 @@ void     moteur_arreter(Moteur *m);
 enum { FTU_COUPE = -32768 };    // sinon, gain en 1/256 dB, 0 au plus
 kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain);
 bool     moteur_vivant(const Moteur *m);
+const char *moteur_etape(const Moteur *m);   // dernière étape tentée au démarrage
 
 // Appelables depuis un fil temps réel : ni verrou, ni allocation.
 void     moteur_lire(Moteur *m, int64_t trame, uint32_t n, float *dst);

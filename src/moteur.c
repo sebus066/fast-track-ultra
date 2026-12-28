@@ -52,6 +52,8 @@ struct Moteur {
     // Propres au fil USB
     int en_vol, tx_suivant;
     bool incident, annonce;
+    bool signale;              // le démarrage a déjà rendu sa réponse
+    const char *etape;         // dernière étape tentée, pour le journal
     UInt64 bus_sortie;
     int64_t pos_entree, pos_sortie;
     double t_lisse, tics_trame;        // horloge lissée : instant de pos_entree
@@ -274,8 +276,11 @@ static void fin_entree(void *ctx, IOReturn r, void *arg)
         m->prochain_repere = base + FTU_PERIODE;
         m->annonce = true;
         atomic_store(&m->actif, true);
-        m->resultat = kIOReturnSuccess;
-        dispatch_semaphore_signal(m->pret);
+        if (!m->signale) {               // une seule fois par démarrage, même après une reprise
+            m->signale = true;
+            m->resultat = kIOReturnSuccess;
+            dispatch_semaphore_signal(m->pret);
+        }
     } else if (m->annonce && m->pos_entree >= m->prochain_repere) {
         publier_repere(m, m->prochain_repere,
                        m->t_lisse - (m->pos_entree - m->prochain_repere) * m->tics_trame, false);
@@ -337,11 +342,15 @@ static UInt8 trouver_tuyau(Interface i, UInt8 sens, UInt8 numero)
 static IOReturn preparer(Moteur *m)
 {
     IOReturn r;
+    m->etape = "voie de sortie";
     if ((r = (*m->sortie)->SetAlternateInterface(m->sortie, 1))) return r;
+    m->etape = "voie d'entree";
     if ((r = (*m->entree)->SetAlternateInterface(m->entree, 1))) return r;
     m->tuyau_sortie = trouver_tuyau(m->sortie, kUSBOut, 1);
     m->tuyau_entree = trouver_tuyau(m->entree, kUSBIn, 1);
+    m->etape = "points de transfert";
     if (!m->tuyau_sortie || !m->tuyau_entree) return kIOReturnNotFound;
+    m->etape = "frequence";
     if ((r = regler_frequence(m->sortie, 0x01, m->hz))) return r;
     return regler_frequence(m->entree, 0x81, m->hz);
 }
@@ -349,6 +358,7 @@ static IOReturn preparer(Moteur *m)
 static IOReturn lancer_flux(Moteur *m)
 {
     UInt64 bus; AbsoluteTime t;
+    m->etape = "flux";
     IOReturn r = (*m->entree)->GetBusFrameNumber(m->entree, &bus, &t);
     if (r) return r;
     m->incident = m->annonce = false;
@@ -407,7 +417,6 @@ static void *fil_usb(void *ctx)
     CFRunLoopAddSource(m->boucle, b, kCFRunLoopDefaultMode);
     temps_reel(m);
 
-    bool deja_annonce = false;
     int essais = 0;
     uint64_t fenetre = mach_absolute_time();
     ouvrir_voies(m);
@@ -420,7 +429,6 @@ static void *fil_usb(void *ctx)
             if (m->pos_entree == avant) m->incident = true;   // plus rien ne vient de la carte
             avant = m->pos_entree;
         }
-        deja_annonce |= m->annonce;
         vider(m);
         if (m->en_vol > 0) { r = kIOReturnBusy; break; }
         if (atomic_load(&m->arret)) break;
@@ -437,7 +445,8 @@ static void *fil_usb(void *ctx)
     (*m->entree)->SetAlternateInterface(m->entree, 0);
     CFRunLoopRemoveSource(m->boucle, a, kCFRunLoopDefaultMode);
     CFRunLoopRemoveSource(m->boucle, b, kCFRunLoopDefaultMode);
-    if (!deja_annonce) {
+    if (!m->signale) {
+        m->signale = true;
         m->resultat = r ? r : kIOReturnAborted;
         dispatch_semaphore_signal(m->pret);
     }
@@ -549,6 +558,7 @@ kern_return_t moteur_demarrer(Moteur *m, uint32_t hz, int file_ms)
     atomic_store(&m->retard_max, 0); atomic_store(&m->gigue_max, 0);
     atomic_store(&m->octets_sortie, 0);
     for (int v = 0; v < FTU_VOIES; v++) atomic_store(&m->crete[v], 0);
+    m->signale = false; m->etape = "depart";
     if (pthread_create(&m->fil, NULL, fil_usb, m)) return kIOReturnNoResources;
     m->fil_lance = true;
     dispatch_semaphore_wait(m->pret, DISPATCH_TIME_FOREVER);   // borné par les reprises du fil
@@ -565,6 +575,7 @@ void moteur_arreter(Moteur *m)
     m->fil_lance = false;
 }
 
+const char *moteur_etape(const Moteur *m) { return m->etape; }
 bool moteur_vivant(const Moteur *m) { return !atomic_load(&((Moteur *)m)->mort); }
 
 // ---------------------------------------------------------------- Côté Core Audio

@@ -1,5 +1,6 @@
 // Pilote Core Audio (AudioServerPlugIn) de la Fast Track Ultra.
 // Présente la carte à macOS ; tout l'échange USB est dans moteur.c.
+#include <unistd.h>
 #include "moteur.h"
 
 #include <CoreAudio/AudioServerPlugIn.h>
@@ -429,6 +430,25 @@ static OSStatus P_Ecrire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t p
 
 // ---------------------------------------------------------------- Entrées / sorties
 
+// Referme puis rouvre la session USB, quand la carte refuse de démarrer. Sous g_verrou, sans client.
+static Moteur *rouvrir(void)
+{
+    io_service_t carte = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(g_registre));
+    if (!carte) return NULL;                  // débranchée : depart() s'en occupe
+    Moteur *vieux = atomic_exchange(&g_moteur, NULL), *m = NULL;
+    moteur_fermer(vieux);
+    kern_return_t r = 0;
+    for (int i = 0; i < 10 && !m; i++) {
+        if (i) usleep(50000);
+        m = moteur_ouvrir(carte, &r);
+    }
+    if (m) { atomic_store(&g_moteur, m); IOObjectRelease(carte); return m; }
+    os_log_error(journal(), "reouverture impossible : 0x%x", r);
+    atomic_store(&g_present, false);          // retirée de la liste, puis nouvel essai en tâche de fond
+    dispatch_async(g_file, ^{ prevenir_liste(); brancher(carte, 0); });
+    return NULL;
+}
+
 static OSStatus P_Demarrer(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client)
 {
     (void)p; (void)client;
@@ -441,7 +461,14 @@ static OSStatus P_Demarrer(AudioServerPlugInDriverRef p, AudioObjectID id, UInt3
         if (g_demarre && !moteur_vivant(m)) { moteur_arreter(m); g_demarre = false; }
         if (!g_demarre) {
             kern_return_t k = moteur_demarrer(m, atomic_load(&g_hz), FTU_FILE_DEFAUT);
-            if (k) { os_log_error(journal(), "demarrage impossible : 0x%x", k); r = kAudioHardwareUnspecifiedError; }
+            if (k) {
+                os_log_error(journal(), "demarrage impossible : 0x%x (%{public}s), reouverture", k, moteur_etape(m));
+                m = g_clients == 0 ? rouvrir() : NULL;   // jamais sous les pieds d'un client qui lit
+                if (m) k = moteur_demarrer(m, atomic_load(&g_hz), FTU_FILE_DEFAUT);
+                if (m && k) os_log_error(journal(), "toujours bloque : 0x%x (%{public}s)", k, moteur_etape(m));
+                if (m && !k) os_log(journal(), "carte repartie apres reouverture");
+            }
+            if (k) r = kAudioHardwareUnspecifiedError;
             else g_demarre = true;
         }
         if (!r) g_clients++;

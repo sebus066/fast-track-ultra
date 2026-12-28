@@ -66,3 +66,12 @@ midi: build/midi
 	./build/midi
 
 .PHONY: midi
+
+build/endurance: essais/endurance.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework CoreAudio -framework CoreFoundation -o $@
+
+endurance: build/endurance
+	./build/endurance
+
+.PHONY: endurance
