@@ -1,79 +1,127 @@
+<p align="center">
+  <img src="docs/banniere.png" alt="Fast Track Ultra : le pilote qui la fait revivre sur les Mac actuels. La carte son vue de trois quarts, une guitare branchée sur l'entrée 1.">
+</p>
+
+<p align="center">
+  <a href="#installer"><b>Installer</b></a>
+  &nbsp;·&nbsp; <a href="#jouer-de-la-guitare-dans-ableton-live"><b>Premier son</b></a>
+  &nbsp;·&nbsp; <a href="docs/Notice-Fast-Track-Ultra.pdf"><b>Notice PDF</b></a>
+  &nbsp;·&nbsp; <a href="#ce-qui-est-vérifié">Ce qui est vérifié</a>
+  &nbsp;·&nbsp; <a href="#dépannage">Dépannage</a>
+  &nbsp;·&nbsp; <a href="#fonctionnement">Fonctionnement</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/sebus066/fast-track-ultra/actions/workflows/compiler.yml"><img src="https://github.com/sebus066/fast-track-ultra/actions/workflows/compiler.yml/badge.svg" alt="État de la compilation"></a>
+</p>
+
 # Fast Track Ultra pour macOS
 
-Pilote audio libre pour la carte son **M-Audio Fast Track Ultra** (USB `0763:2080`)
-sur les Mac actuels, Apple Silicon compris. L'ancien pilote du constructeur est une
-extension noyau Intel, qui ne se charge plus.
+Un pilote audio libre pour la carte son **M-Audio Fast Track Ultra** (USB `0763:2080`), Apple Silicon compris.
+L'ancien pilote du constructeur est une extension noyau Intel, qui ne se charge plus. Celui-ci tourne en dehors du
+noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n'importe quelle autre.
 
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
-> **En développement (0.1.2).** L'enregistrement fonctionne : une guitare sur l'entrée 1 a été
-> jouée dans Ableton Live 12 sur un Mac Apple Silicon (macOS 26.1). Le son par les sorties de la
-> carte n'a pas encore été entendu. Baissez les volumes de la carte avant le premier essai.
+> [!IMPORTANT]
+> **Version 0.1.2, en développement.** L'enregistrement fonctionne. Le son par les sorties de la carte n'a pas encore
+> été entendu : baissez ses volumes avant le premier essai.
+
+## Installer
+
+Il faut macOS 13 ou plus récent et les outils de développement d'Apple (`xcode-select --install`).
+Il n'y a pas encore d'installeur à double-cliquer : le pilote se compile sur place.
+
+```sh
+git clone https://github.com/sebus066/fast-track-ultra.git
+cd fast-track-ultra
+make IDENTITE=-      # compile et signe pour ce Mac
+make installer       # demande le mot de passe, coupe le son une seconde
+```
+
+Sans `IDENTITE=-`, la signature utilise votre certificat « Developer ID Application ».
+
+Pour tout retirer : `make desinstaller`.
+
+Le pilote n'installe ni extension noyau ni programme de fond, ne demande pas d'affaiblir la sécurité du Mac et ne
+touche jamais au micrologiciel de la carte.
+
+**Branchez aussi le bloc secteur 5 V.** D'après le manuel, sur la seule alimentation USB, la carte n'active que les
+entrées et sorties analogiques 1 et 2, plus le S/PDIF. Les autres voies restent muettes.
+
+## Jouer de la guitare dans Ableton Live
+
+1. Branchez la guitare sur l'entrée **1**, en façade, et mettez le bouton blanc voisin sur **Front**.
+2. Lancez `make niveau` et montez **Ch1** : en jouant fort, visez environ −8 dB.
+3. Dans les réglages audio de Live, choisissez **Fast Track Ultra** en entrée et le Mac en sortie.
+4. Sur une piste audio, choisissez **Ext. In**, l'entrée **1**, puis mettez **Monitor** sur **In**.
+
+La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en sortie, l'écoute de la piste activée.
+
+## Notices
+
+| Document | Contenu |
+|---|---|
+| **[Notice de la carte et du pilote](docs/Notice-Fast-Track-Ultra.pdf)** (PDF, français, 10 pages) | façade et arrière, branchements, installation, réglages, dépannage, caractéristiques |
+| [Guide d'origine de M-Audio](https://c3.zzounds.com/media/071206_FTUltra_UG_EN01-a4d756ff6b3b638a95d99cecca31fa70.pdf) (PDF, anglais, 2007) | document du constructeur, hébergé par un revendeur |
+
+Le guide d'origine est protégé par le droit d'auteur : il n'est donc pas recopié ici. Son panneau de réglage et ses
+instructions pour Windows et les anciens Mac concernent l'ancien pilote.
 
 ## Ce qui est vérifié
 
 | | État |
 |---|---|
-| Entrée 1, dans Ableton Live | vérifié à l'écoute, 44,1 kHz, tampon de 128, sans paquet perdu pendant 11 minutes d'affilée |
-| Sorties de la carte, casques compris | données envoyées sans erreur USB, mais son pas encore entendu |
-| 44,1 / 48 / 88,2 / 96 kHz | flux vérifié dans les deux sens sur des essais de quelques secondes |
-| Tampons de 64 trames | vérifié par simulation de l'hôte à 44,1, 48 et 96 kHz |
-| Entrées 3 à 6 | pas encore essayées (bloc secteur nécessaire) |
-| Reprise après un blocage de la carte | ajoutée en 0.1.2 : le pilote referme et rouvre la carte quand elle refuse de démarrer ; pas encore vue en conditions réelles |
-| Branchement à chaud, longues sessions | pas encore essayés |
-| Latence mesurée par câble | à faire |
-| MIDI | port reconnu par macOS sans pilote ; pas encore essayé avec des notes |
-| Table de mixage interne | le pilote relie chaque voie du Mac à la sortie de même numéro ; pas encore d'app de réglage |
-| Fast Track Ultra 8R | non prise en charge |
+| Entrée 1 dans Ableton Live 12 | ✅ à l'écoute, à 44,1 kHz avec un tampon de 128, 11 minutes sans paquet perdu |
+| 44,1 / 48 / 88,2 / 96 kHz | ✅ dans les deux sens, sur des essais de quelques secondes |
+| Tampons de 64 trames | ✅ par simulation de l'hôte, à 44,1, 48 et 96 kHz |
+| Sorties de la carte, casques compris | ⏳ données envoyées sans erreur, son pas encore entendu |
+| Reprise après un blocage | ⏳ ajoutée en 0.1.2, pas encore vue en conditions réelles |
+| MIDI | ⏳ port reconnu par macOS sans pilote, pas encore essayé avec des notes |
+| Entrées 3 à 6 | ⏳ pas encore essayées, bloc secteur nécessaire |
+| Branchement à chaud, longues sessions | ⏳ pas encore essayés |
+| Latence mesurée par câble | ⏳ à faire |
+| Réglage du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
+| Fast Track Ultra 8R | ❌ non prise en charge |
 
-## Alimentation
+Essais faits sur un Mac Apple Silicon, sous macOS 26.1. Le pilote est aussi compilé pour les Mac Intel, sans y avoir été essayé.
 
-Branchez le bloc secteur 5 V. D'après le manuel, sur la seule alimentation USB, la carte
-n'active que les entrées et sorties analogiques 1 et 2, plus le S/PDIF : les autres voies
-renvoient du silence.
-
-## Construire et installer
-
-Il faut macOS 13 ou plus récent et les outils de développement d'Apple (`xcode-select --install`).
-
-```sh
-make IDENTITE=-      # signature locale ; sans l'option, certificat « Developer ID Application »
-make installer       # demande le mot de passe administrateur et relance le service audio
-```
-
-Pour le retirer : `make desinstaller`.
-
-Le pilote n'installe ni extension noyau ni programme de fond, ne demande pas d'affaiblir la
-sécurité du Mac et ne touche jamais au micrologiciel de la carte.
-
-## Fonctionnement
-
-- `src/moteur.c` dialogue avec la carte. Chaque paquet envoyé reprend la taille du paquet
-  reçu : la carte reste maîtresse de l'horloge et les deux sens partagent une même ligne de temps.
-- `src/pilote.c` présente la carte à Core Audio (AudioServerPlugIn).
-- `essais/essai_moteur.c` et `essais/essai_pilote.c` vérifient chaque partie sans rien
-  installer et n'envoient que du silence. `make essai` lance le second, carte branchée et
-  pilote non installé (sinon, il occupe déjà la carte).
-
-## Outils, une fois le pilote installé
+## Outils
 
 | Commande | Effet |
 |---|---|
 | `make niveau` | affiche le niveau de chaque entrée pendant 20 s |
 | `make etat` | affiche les compteurs du pilote et la sortie choisie dans macOS |
 | `make bip` | joue des bips doux sur les sorties 1 et 2 de la carte |
-| `make endurance` | démarre et arrête la carte 60 fois de suite, en silence ; à lancer sans autre logiciel qui l'utilise |
-| `make midi` | liste les ports MIDI et compte les notes reçues pendant 10 s |
+| `make endurance` | démarre et arrête la carte 60 fois de suite, en silence, sans autre logiciel qui l'utilise |
+| `make midi` | liste les ports MIDI et compte les notes reçues |
 
-Pour écouter une entrée sur les haut-parleurs du Mac, choisissez dans le logiciel de musique
-la Fast Track Ultra en entrée et le Mac en sortie, puis activez l'écoute de la piste.
+## Dépannage
 
-## Problème connu
+**Aucun son, alors que la carte apparaît.** Quand elle est choisie comme sortie, le son ne sort que de ses propres
+prises, jamais des haut-parleurs du Mac. Branchez un casque sur la prise 1 ou des enceintes sur les sorties 1 et 2.
 
-La version 0.1.1 pouvait rester muette après un démarrage raté : chaque essai suivant échouait aussi.
-Cela s'est produit une fois, juste après la validation d'un plugin (`auval`) pendant qu'Ableton Live
-jouait ; la cause exacte n'est pas connue. Si la carte reste muette malgré la 0.1.2, débranchez et
-rebranchez son câble USB.
+**Live n'a plus de son après une installation du pilote.** Il peut perdre sa sortie audio : choisissez-la de nouveau
+dans ses réglages.
+
+**La carte reste muette d'un coup.** Débranchez et rebranchez son câble USB. La 0.1.1 pouvait rester bloquée après un
+démarrage raté. C'est arrivé une fois, juste après la validation d'un plugin (`auval`) pendant que Live jouait ; la
+cause exacte n'est pas connue. Depuis la 0.1.2, le pilote referme et rouvre la carte quand elle refuse de démarrer.
+
+## Fonctionnement
+
+- `src/moteur.c` dialogue avec la carte. Chaque paquet envoyé reprend la taille du paquet reçu : la carte reste
+  maîtresse de l'horloge, et les deux sens partagent une même ligne de temps.
+- `src/pilote.c` présente la carte à Core Audio (AudioServerPlugIn).
+- `essais/essai_moteur.c` et `essais/essai_pilote.c` vérifient chaque partie sans rien installer et n'envoient que du
+  silence. `make essai` lance le second, carte branchée et pilote non installé (sinon, il occupe déjà la carte).
+- `docs/source/` contient le modèle 3D de la bannière (`make banniere`) et le texte de la notice (`make notice`).
+
+## Participer
+
+Un problème, ou un essai réussi sur un autre Mac ? [Ouvrez un signalement](https://github.com/sebus066/fast-track-ultra/issues/new/choose).
+Le [guide de contribution](CONTRIBUTING.md) explique comment compiler et essayer sans risque pour les oreilles, et le
+[journal](CHANGELOG.md) liste les changements de chaque version.
 
 ## Remerciements
 
@@ -81,4 +129,5 @@ Le code est original, mais il doit beaucoup aux constats publiés par deux proje
 [FastTrackUltra-AppleSilicon](https://github.com/bbatarelo/FastTrackUltra-AppleSilicon) de Bruno Batarelo et
 [fasttrack-ultra-8r-macos](https://github.com/anagstez/fasttrack-ultra-8r-macos) d'anagstez.
 
-Projet indépendant, sans lien avec M-Audio, inMusic ou Avid. Licence [MIT](LICENSE).
+Projet indépendant, sans lien avec M-Audio, inMusic ou Avid. Les marques citées appartiennent à leurs propriétaires.
+Licence [MIT](LICENSE).

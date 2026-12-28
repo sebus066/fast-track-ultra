@@ -1,0 +1,25 @@
+name: Partager un essai
+description: Dire ce qui marche, ou pas, sur votre Mac
+title: "Essai : "
+body:
+  - type: input
+    id: mac
+    attributes:
+      label: Mac et version de macOS
+    validations: {required: true}
+  - type: checkboxes
+    id: marche
+    attributes:
+      label: Ce qui marche
+      options:
+        - label: Entrées 1 et 2
+        - label: Entrées 3 à 6, avec le bloc secteur
+        - label: Son par les sorties de la carte
+        - label: Prises casque
+        - label: MIDI par les prises rondes
+        - label: Débranchement et rebranchement à chaud
+        - label: Session de plus d'une heure
+  - type: textarea
+    id: details
+    attributes:
+      label: Détails

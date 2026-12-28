@@ -75,3 +75,15 @@ endurance: build/endurance
 	./build/endurance
 
 .PHONY: endurance
+
+notice:
+	node docs/source/notice.mjs
+
+banniere: docs/source/banniere.swift
+	mkdir -p build
+	swiftc -O $< -o build/banniere
+	./build/banniere docs/banniere.png
+
+outils: build/bip build/etat build/niveau build/midi build/endurance
+
+.PHONY: notice banniere outils

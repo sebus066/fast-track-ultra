@@ -1,0 +1,24 @@
+# Compile le pilote et ses outils pour Mac à puce Apple et Intel. Aucun essai sonore : il faut une vraie carte.
+name: Compilation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler, avertissements interdits
+        run: make -j3 IDENTITE=- CFLAGS="-O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -mmacosx-version-min=13.0 -fvisibility=hidden" all outils
+      - name: Contrôler le pilote
+        run: |
+          plutil -lint build/FastTrackUltra.driver/Contents/Info.plist
+          codesign --verify --strict build/FastTrackUltra.driver
+          lipo build/FastTrackUltra.driver/Contents/MacOS/FastTrackUltra -verify_arch arm64 x86_64

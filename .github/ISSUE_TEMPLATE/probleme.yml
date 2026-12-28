@@ -1,0 +1,33 @@
+name: Signaler un problème
+description: Le pilote ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que vous faisiez, ce que vous attendiez, ce qui est arrivé.
+    validations: {required: true}
+  - type: input
+    id: mac
+    attributes:
+      label: Mac et version de macOS
+      placeholder: MacBook Pro M3, macOS 26.1
+    validations: {required: true}
+  - type: dropdown
+    id: alimentation
+    attributes:
+      label: Alimentation de la carte
+      options: [USB seul, Bloc secteur 5 V]
+    validations: {required: true}
+  - type: input
+    id: logiciel
+    attributes:
+      label: Logiciel audio, fréquence et tampon
+      placeholder: Ableton Live 12, 48 kHz, 128
+  - type: textarea
+    id: etat
+    attributes:
+      label: Résultat de « make etat »
+      description: Relisez-le et retirez toute information personnelle.
+      render: text
