@@ -80,7 +80,7 @@ Elle se trouve dans Applications après l'installation.
 
 - **Mixage** séparé pour chaque casque et chaque sortie : niveau, panoramique, coupure, solo, annulation.
 - **Niveaux** des 8 entrées et du son du Mac, avec plus haut niveau atteint et témoin de saturation.
-- **Effets** : réverbération et écho calculés par la carte, sans retard ni logiciel ouvert.
+- **Effets** : réverbération et écho, au choix dans les casques, sur le Mac ou les deux.
 - **Scènes** : garder un mixage et le rappeler d'un clic.
 - **Aussi sur le Mac** : le son sort en même temps au casque de la carte et sur les haut-parleurs du Mac ou un écran.
   L'app doit rester ouverte, et macOS demande l'accès au micro la première fois.
@@ -92,18 +92,23 @@ Elle se trouve dans Applications après l'installation.
 La page **Prises** montre l'arrière de la carte : voyant de signal sur chaque prise, grille de liaison entre sources
 et sorties, son d'essai par sortie, messages MIDI reçus, note d'essai et relais d'un clavier USB vers MIDI Out.
 
-<img src="docs/app-effets.png" alt="La page Effets : six réverbérations, deux échos, trois réglages, un curseur par source et un par casque.">
+<img src="docs/app-effets.png" alt="La page Effets : six réverbérations, deux échos, trois réglages, un curseur par source et un par sortie, et le choix entre casque, Mac ou les deux.">
 
-La page **Effets** règle la réverbération ou l'écho de la carte. D'après le constructeur, on ne l'entend que sur les
-sorties 1 à 4 et leurs casques.
+La page **Effets** règle une réverbération ou un écho, et l'endroit où on l'entend :
+
+- **Casque :** la carte le calcule, sans retard et sans logiciel ouvert. D'après le constructeur, on ne l'entend que sur
+  les sorties 1 à 4 et leurs casques.
+- **Mac :** l'app le calcule pour les entrées de la carte, quand « Aussi sur le Mac » est allumé. Le son est proche de
+  celui de la carte, pas identique.
+- **Les deux.** Dans aucun cas l'effet n'est enregistré par les logiciels de musique.
 
 **Ce que l'app ne peut pas régler :** les gains, les boutons Front/Rear, le 48 V et les volumes des casques sont des
 boutons de la carte. Elle n'indique pas au Mac s'ils sont actifs, ni si le bloc secteur 5 V est branché.
 La synchronisation sur un appareil externe, dont l'entrée S/PDIF a besoin, n'est pas encore gérée.
 
 **Vérifié sur une vraie carte :** l'affichage, les niveaux et le passage du son vers le Mac, sans trou et sans rien émettre.
-**Pas encore :** les effets, dont les commandes viennent du pilote Linux et n'ont été essayées ici que sur une carte
-simulée, l'écoute double à l'oreille, le son d'essai et les prises MIDI rondes avec un appareil branché.
+**Pas encore :** les effets de la carte, dont les commandes viennent du pilote Linux et n'ont été essayées ici que sur une
+carte simulée, ceux du Mac, contrôlés par le calcul seulement, l'écoute double à l'oreille, le son d'essai et les prises MIDI rondes avec un appareil branché.
 
 ## S'entendre sans logiciel
 

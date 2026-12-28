@@ -119,7 +119,7 @@ ecoute-non: build/ecoute
 
 # L'app de réglage. Elle contient le pilote et sait l'installer.
 APP = build/Fast Track Ultra.app
-SOURCES_APP = app/Table.swift app/Effet.swift app/Mixage.swift app/CoreAudio.swift app/Ensemble.swift app/Installation.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Effets.swift app/Lancement.swift
+SOURCES_APP = app/Table.swift app/Effet.swift app/Mixage.swift app/CoreAudio.swift app/EffetMac.swift app/Ensemble.swift app/Installation.swift app/Bip.swift app/Midi.swift app/Carte.swift app/Interface.swift app/Prises.swift app/Effets.swift app/Lancement.swift
 
 app: build/app.fait
 build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $(PILOTE)
@@ -153,7 +153,7 @@ essai-interface: build/essai_interface
 .PHONY: essai-interface
 
 # L'écoute double sur la vraie carte, en silence.
-build/essai_ensemble: app/CoreAudio.swift app/Table.swift app/Ensemble.swift app/Midi.swift app/essai_ensemble.swift
+build/essai_ensemble: app/CoreAudio.swift app/Table.swift app/Effet.swift app/EffetMac.swift app/Ensemble.swift app/Midi.swift app/essai_ensemble.swift
 	mkdir -p build
 	swiftc -parse-as-library $^ -o $@
 
@@ -162,7 +162,14 @@ essai-ensemble: build/essai_ensemble
 
 .PHONY: essai-ensemble
 
-simulation: essai_table_lance
+# L'effet calculé par le Mac, hors de tout appareil : durées, saturation, claquements, charge.
+build/essai_effet: app/Table.swift app/Effet.swift app/EffetMac.swift app/essai_effet.swift
+	mkdir -p build
+	swiftc -O -parse-as-library $^ -o $@
+
+simulation: essai_table_lance essai_effet_lance
+essai_effet_lance: build/essai_effet
+	./build/essai_effet
 essai_table_lance: build/essai_table
 	./build/essai_table
 

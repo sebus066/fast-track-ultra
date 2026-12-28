@@ -6,6 +6,7 @@ import Foundation
 @main struct Essai {
     static func main() {
         var fautes = 0
+        uidMultiple += ".essai"; uidRecopie += ".essai"
         func verifier(_ q: String, _ ok: Bool, _ d: String = "") { print(ok ? "  ok     " : "  FAUTE  ", q, d); if !ok { fautes += 1 } }
         let sorties = SortieMac.toutes()
         print("Sorties :", sorties.map { "\($0.nom) (volume \($0.volume.map { String(format: "%.2f", $0) } ?? "fixe"))" }.joined(separator: ", "))
@@ -52,7 +53,7 @@ import Foundation
             verifier("\(s.nom) : l'entree arrive", e.recopie.crete[0] > 0, String(format: "%.0f dB", 20 * log10(Double(max(e.recopie.crete[0], 1e-9)))))
             verifier("\(s.nom) : rien n'est sorti", e.recopie.crete[1] == 0)
             e.arreter()
-            verifier("\(s.nom) : tout est retire", Agregat.trouver("fr.sebus.fasttrackultra.ensemble") == nil && Agregat.trouver("fr.sebus.fasttrackultra.recopie") == nil)
+            verifier("\(s.nom) : tout est retire", Agregat.trouver(uidMultiple) == nil && Agregat.trouver(uidRecopie) == nil)
         }
         verifier("la sortie du Mac n'a pas change", lireValeur(sys, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) == defaut)
         print("\(fautes) faute(s)"); exit(fautes == 0 ? 0 : 1)

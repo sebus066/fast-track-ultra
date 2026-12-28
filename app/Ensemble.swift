@@ -4,7 +4,8 @@
 import CoreAudio
 import Foundation
 
-private let uidMultiple = "fr.sebus.fasttrackultra.ensemble", uidRecopie = "fr.sebus.fasttrackultra.recopie"
+// Les essais prennent d'autres noms, pour ne pas toucher à l'écoute de l'app ouverte.
+var uidMultiple = "fr.sebus.fasttrackultra.ensemble", uidRecopie = "fr.sebus.fasttrackultra.recopie"
 private let systeme = AudioObjectID(kAudioObjectSystemObject)
 
 struct SortieMac: Identifiable, Equatable {
@@ -80,11 +81,12 @@ enum Agregat {
     }
 }
 
-/// Recopie les entrées de la carte vers le Mac, avec les niveaux du casque 1.
+/// Recopie les entrées de la carte vers le Mac, avec les niveaux du casque 1 et l'effet calculé par le Mac.
 final class Recopie {
     private let voulu = UnsafeMutablePointer<Float>.allocate(capacity: 16), courant = UnsafeMutablePointer<Float>.allocate(capacity: 16)
     let compteur = UnsafeMutablePointer<Int>.allocate(capacity: 2)       // trames reçues, trames écrites
     let crete = UnsafeMutablePointer<Float>.allocate(capacity: 2)        // entrée, sortie
+    let effet = EffetMac()
     private var id = AudioObjectID(0), procede: AudioDeviceIOProcID?
 
     init() { voulu.initialize(repeating: 0, count: 16); courant.initialize(repeating: 0, count: 16); compteur.initialize(repeating: 0, count: 2); crete.initialize(repeating: 0, count: 2) }
@@ -102,7 +104,8 @@ final class Recopie {
         id = a
         ecrireValeur(id, kAudioDevicePropertyBufferFrameSize, UInt32(128))
         for i in 0..<16 { courant[i] = 0 }                // montée douce, sans claquement
-        let voulu = voulu, courant = courant, compteur = compteur, crete = crete
+        effet.preparer(hz: lireValeur(id, kAudioDevicePropertyNominalSampleRate, 0.0) ?? 48000)
+        let effet = effet, voulu = voulu, courant = courant, compteur = compteur, crete = crete
         var r = AudioDeviceCreateIOProcIDWithBlock(&procede, id, nil) { _, entree, _, sortie, _ in
             let sorties = UnsafeMutableAudioBufferListPointer(sortie)
             for b in sorties { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
@@ -110,6 +113,7 @@ final class Recopie {
             guard let e = entrees.first, let src = e.mData?.assumingMemoryBound(to: Float.self), e.mNumberChannels >= 8 else { return }
             let pasE = Int(e.mNumberChannels), trames = Int(e.mDataByteSize) / 4 / pasE
             compteur[0] += trames
+            let avecEffet = effet.calculer(src, pas: pasE, trames: trames)
             var voie = 0                                  // les 8 voies de la carte d'abord, restées muettes, puis le Mac
             for b in sorties {
                 let n = Int(b.mNumberChannels)
@@ -123,6 +127,7 @@ final class Recopie {
                     for c in 0..<n where cote + c < 2 {
                         var v: Float = 0
                         for k in 0..<8 { v += src[i * pasE + k] * courant[(cote + c) * 8 + k] }
+                        if avecEffet && i < EffetMac.trames { v += cote + c == 0 ? effet.gauche[i] : effet.droite[i] }
                         v = max(-1, min(1, v))
                         dst[i * n + c] = v
                         crete[1] = max(crete[1], abs(v))
@@ -153,9 +158,9 @@ final class Ensemble {
     private var activite: NSObjectProtocol?
 
     /// `parDefaut` : fait jouer le Mac par la sortie multiple (faux pour les essais).
-    func demarrer(vers s: SortieMac, table: Table, parDefaut: Bool = true) -> String? {
+    func demarrer(vers s: SortieMac, table: Table, effet: Effet = Effet(), parDefaut: Bool = true) -> String? {
         arreter()
-        recopie.regler(table)
+        recopie.regler(table); recopie.effet.regler(effet)
         guard let m = Agregat.creer(uidMultiple, "Casque + Mac", avec: s, multiple: true) else { return "macOS n'a pas pu créer la sortie « Casque + Mac »." }
         multiple = m; sortie = s
         let r = recopie.demarrer(vers: s)

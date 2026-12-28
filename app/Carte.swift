@@ -169,9 +169,9 @@ final class Carte: ObservableObject {
     /// Comme pour la table : ce que le pilote a gardé l'emporte, sauf s'il n'a encore rien reçu.
     private func accorderEffet(_ d: Data) {
         effetConnu = d
-        guard let e = Effet(d) else { if effetRegle { envoyer() }; return }
+        guard let e = Effet(d, base: mixage.effet) else { if effetRegle { envoyer() }; return }
         effetRegle = true; garder(true, "effetRegle")
-        if mixage.effet.donnees != d { mixage.effet = e; garder(mixage, "mixage") }
+        if mixage.effet.donnees != d { mixage.effet = e; garder(mixage, "mixage"); ensemble.recopie.effet.regler(e) }
     }
 
     // MARK: Niveaux
@@ -263,7 +263,7 @@ final class Carte: ObservableObject {
         guard !demo else { return }
         garder(mixage, "mixage")
         var t = mixage.table
-        ensemble.recopie.regler(t)
+        ensemble.recopie.regler(t); ensemble.recopie.effet.regler(mixage.effet)
         if let p = essaiSortie { t[p * 2, 8 + p * 2] = 0; t[p * 2 + 1, 9 + p * 2] = 0 }      // le bip passe même si le Mac est coupé
         if t != connue || aEnvoyer != nil { connue = t; aEnvoyer = t }
         if effetsPossibles, effetRegle {
@@ -334,7 +334,7 @@ final class Carte: ObservableObject {
     private func demarrerEnsemble() {
         guard situation == .prete, let s = sortieRetenue else { return }
         if !ensembleActif, let v = s.volume, v > 0.3 { s.volume = 0.3 }        // pas de surprise au premier son
-        if let m = ensemble.demarrer(vers: s, table: mixage.table) { message = m }
+        if let m = ensemble.demarrer(vers: s, table: mixage.table, effet: mixage.effet) { message = m }
         ensembleActif = ensemble.sortie != nil
         relire()
     }

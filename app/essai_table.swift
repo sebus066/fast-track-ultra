@@ -63,8 +63,15 @@ import Foundation
         e.actif = true
         verifier("effet allume : chaque valeur a sa place", v(e).count == 24 && v(e)[0] == 7 && v(e)[4] == -1536 && v(e)[12] == -768 && v(e)[13] == -768
                  && Array(v(e)[20...]) == [-1536, -1536, coupe, coupe] && v(e)[11] == coupe)
-        verifier("l'effet garde par le pilote se relit", Effet(e.donnees) == e && Effet(Data(repeating: 0xff, count: 10)) == nil
+        verifier("l'effet garde par le pilote se relit", Effet(e.donnees, base: e) == e && Effet(e.donnees)?.retours == e.retours && Effet(Data(repeating: 0xff, count: 10)) == nil
                  && Effet([Int16](repeating: Effet.neutre, count: 24).withUnsafeBytes { Data($0) }) == nil)
+        var mac = e; mac.surCasque = false; mac.mac = nil
+        verifier("choisi sur le Mac seul : la carte ne joue pas l'effet, et l'app garde les reglages",
+                 v(mac)[20...].allSatisfy { $0 == coupe } && Effet(mac.donnees, base: mac)?.retours == e.retours)
+        verifier("ce choix se relit, un curseur coupe reste coupe", (try? JSONDecoder().decode(Effet.self, from: JSONEncoder().encode(mac))) == mac)
+        var ancien = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(e)) as! [String: Any]
+        for k in ["mac", "surMac", "surCasque"] { ancien[k] = nil }
+        verifier("un effet garde par l'app precedente se relit", (try? JSONDecoder().decode(Effet.self, from: JSONSerialization.data(withJSONObject: ancien))) == e)
         var me = m; me.effet = e
         verifier("l'effet suit les scenes et ne touche pas a la table", (try? JSONDecoder().decode(Mixage.self, from: JSONEncoder().encode(me))) == me && me.table == m.table && me != m)
 

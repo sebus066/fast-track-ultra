@@ -1,4 +1,4 @@
-// Page Effets : la réverbération et l'écho calculés par la carte.
+// Page Effets : réverbération et écho, au casque de la carte, sur le Mac ou les deux.
 import SwiftUI
 
 struct Effets: View {
@@ -14,13 +14,17 @@ struct Effets: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Toggle("", isOn: Binding(get: { e.actif }, set: { v in changer { $0.actif = v } })).labelsHidden().toggleStyle(.switch).tint(Teinte.ambre)
-                    .accessibilityLabel("Effet de la carte")
+                    .accessibilityLabel("Effet")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(e.actif ? "Effet allumé" : "Effet éteint").font(.system(size: 15, weight: .semibold))
-                    Text("Calculé par la carte, sans retard et sans logiciel. On l'entend aux casques 1 et 2, il n'est pas enregistré.")
-                        .font(.system(size: 12)).foregroundColor(Teinte.discret)
+                    Text(e.surMac && !carte.ensembleActif ? "Pour l'entendre sur le Mac, allumez « Aussi sur le Mac », à droite." : "Pour s'écouter : l'effet n'est pas enregistré dans les logiciels.")
+                        .font(.system(size: 12)).foregroundColor(e.surMac && !carte.ensembleActif ? Teinte.ambre : Teinte.discret)
                 }
                 Spacer()
+                Text("Entendre l'effet sur").font(.system(size: 12)).foregroundColor(Teinte.discret)
+                Choix(valeurs: [0, 1, 2], actif: e.surCasque && e.surMac ? 2 : e.surMac ? 1 : 0, nom: { ["Casque", "Mac", "Les deux"][$0] }, largeur: 74) { v in
+                    changer { $0.surCasque = v != 1; $0.surMac = v != 0 }
+                }
             }
             HStack(alignment: .top, spacing: 14) {
                 famille("Réverbération", 0..<6, "Prolonge le son, comme dans une pièce.")
@@ -32,15 +36,18 @@ struct Effets: View {
                 reglage("Répétitions", "Pour le retard et l'écho", \.repetition).disabled(!e.repete).opacity(e.repete ? 1 : 0.4)
             }
             HStack(alignment: .top, spacing: 14) {
-                bloc("Ce qui passe dans l'effet", "Une voie coupée dans Mixage passe encore ici : baissez aussi son curseur.", Teinte.ambre) {
+                bloc("Ce qui passe dans l'effet", "Une voie coupée dans Mixage passe encore ici. Mac 1-2 à 7-8 : casque seulement.", Teinte.ambre) {
                     HStack(spacing: 4) { ForEach(Tranche.toutes) { t in
                         VoieEffet(nom: carte.nom(t), db: e.envois[t.id], couleur: t.stereo ? Teinte.bleu : Teinte.ambre, sources: t.sources) { v, g in changer(geste: g) { $0.envois[t.id] = v } }
                     } }
                 }
-                bloc("Où on l'entend", "Dosage par casque.", Teinte.vert) {
-                    HStack(spacing: 4) { ForEach(0..<2) { i in
-                        VoieEffet(nom: "Casque \(i + 1)", db: e.retours[i], couleur: Teinte.vert, sources: nil) { v, g in changer(geste: g) { $0.retours[i] = v } }
-                    } }
+                bloc("Où on l'entend", "Dosage par sortie.", Teinte.vert) {
+                    HStack(spacing: 4) {
+                        ForEach(0..<2) { i in
+                            VoieEffet(nom: "Casque \(i + 1)", db: e.retours[i], couleur: Teinte.vert, sources: nil, entendue: e.surCasque) { v, g in changer(geste: g) { $0.retours[i] = v } }
+                        }
+                        VoieEffet(nom: "Mac", db: e.mac, couleur: Teinte.vert, sources: nil, entendue: e.surMac) { v, g in changer(geste: g) { $0.mac = v } }
+                    }
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -105,12 +112,14 @@ struct Effets: View {
 /// Un curseur vertical avec son nom et sa valeur.
 struct VoieEffet: View {
     @EnvironmentObject var carte: Carte
-    let nom: String, db: Double?, couleur: Color, sources: [Int]?, changer: (Double?, Bool) -> Void
+    let nom: String, db: Double?, couleur: Color, sources: [Int]?
+    var entendue = true
+    let changer: (Double?, Bool) -> Void
     var body: some View {
         VStack(spacing: 7) {
             Text(nom).font(.system(size: 10.5, weight: .semibold)).lineLimit(1).frame(height: 14)
             HStack(spacing: 3) {
-                Curseur(db: db, audible: carte.mixage.effet.actif, couleur: couleur) { changer($0, true) } fin: { carte.finGeste() }
+                Curseur(db: db, audible: carte.mixage.effet.actif && entendue, couleur: couleur) { changer($0, true) } fin: { carte.finGeste() }
                     .accessibilityLabel("Effet, \(nom)")
                 if let sources { Jauge(voies: sources) }
             }
@@ -120,7 +129,8 @@ struct VoieEffet: View {
             }
             .frame(height: 20).background(RoundedRectangle(cornerRadius: 4).fill(Teinte.creux))
         }
-        .padding(.horizontal, 4).padding(.vertical, 8).frame(width: 60)
+        .padding(.horizontal, 3).padding(.vertical, 8).frame(width: 56)
         .background(RoundedRectangle(cornerRadius: 7).fill(Teinte.tranche)).overlay(RoundedRectangle(cornerRadius: 7).stroke(Teinte.bord))
+        .opacity(entendue ? 1 : 0.45)
     }
 }
