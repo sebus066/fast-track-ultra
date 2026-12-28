@@ -72,7 +72,11 @@ struct Moteur {
     _Atomic double frequence, retard_max, gigue_max;
     _Atomic uint64_t octets_sortie;
     _Atomic float crete[FTU_VOIES];
-    _Atomic int voies_ouvertes, ecoute;
+    _Atomic float niveau[2 * FTU_VOIES];   // crêtes lues puis remises à zéro par moteur_niveaux
+    _Atomic int refus;
+
+    pthread_mutex_t reglage;           // jamais pris pendant le son
+    Table voulue, envoyee;
 
     // Repère publié, protégé par un compteur pair/impair
     _Atomic uint32_t version;
@@ -180,6 +184,11 @@ static bool soumettre_entree(Moteur *m, Transfert *t)
     return true;
 }
 
+static inline void monter(_Atomic float *a, float v)
+{
+    if (v > atomic_load_explicit(a, memory_order_relaxed)) atomic_store_explicit(a, v, memory_order_relaxed);
+}
+
 static bool soumettre_sortie(Moteur *m, const int tailles[MICRO])
 {
     Transfert *t = &m->tx[m->tx_suivant];
@@ -205,9 +214,11 @@ static bool soumettre_sortie(Moteur *m, const int tailles[MICRO])
         t->paquets[i].frReqCount = (UInt16)(tailles[i] * OCTETS_TRAME);
         t->paquets[i].frActCount = 0;
     }
-    for (int v = 0; v < FTU_VOIES; v++)
+    for (int v = 0; v < FTU_VOIES; v++) {
         if (crete[v] > atomic_load_explicit(&m->crete[v], memory_order_relaxed))
             atomic_store_explicit(&m->crete[v], crete[v], memory_order_relaxed);
+        monter(&m->niveau[FTU_VOIES + v], crete[v]);
+    }
     m->pos_sortie = s;
     atomic_store_explicit(&m->envoye, s, memory_order_release);
 
@@ -250,6 +261,7 @@ static void fin_entree(void *ctx, IOReturn r, void *arg)
 
     int tailles[MICRO], total = 0;
     int64_t s = m->pos_entree;
+    float crete[FTU_VOIES] = { 0 };
     for (int i = 0; i < MICRO; i++) {
         IOUSBLowLatencyIsocFrame *q = &t->paquets[i];
         int nominal = taille_nominale(m), n = q->frActCount / OCTETS_TRAME;
@@ -261,11 +273,15 @@ static void fin_entree(void *ctx, IOReturn r, void *arg)
         const UInt8 *p = t->octets + i * PAQUET_MAX;
         for (int k = 0; k < n; k++, s++) {
             float *f = &m->anneau_entree[(s & MASQUE) * FTU_VOIES];
-            if (bon) for (int v = 0; v < FTU_VOIES; v++, p += 3) f[v] = lire24(p);
+            if (bon) for (int v = 0; v < FTU_VOIES; v++, p += 3) {
+                f[v] = lire24(p);
+                if (fabsf(f[v]) > crete[v]) crete[v] = fabsf(f[v]);
+            }
             else memset(f, 0, FTU_VOIES * sizeof(float));
         }
         tailles[i] = n; total += n;
     }
+    for (int v = 0; v < FTU_VOIES; v++) monter(&m->niveau[v], crete[v]);
     m->pos_entree = s;
     atomic_store_explicit(&m->recu, s, memory_order_release);
 
@@ -310,41 +326,60 @@ static IOReturn regler_frequence(Interface i, UInt8 point, uint32_t hz)
     return (*i)->ControlRequestTO(i, 0, &q);
 }
 
-kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain)
+static kern_return_t envoyer_point(Moteur *m, int sortie, int source, int16_t gain)
 {
     if (!m->commande) return kIOReturnNotReady;
-    if (sortie < 1 || sortie > 8 || source < 1 || source > 16 || gain > 0) return kIOReturnBadArgument;
     UInt8 d[2] = { (UInt8)gain, (UInt8)((uint16_t)gain >> 8) };
     IOUSBDevRequestTO q = {
-        .bmRequestType = 0x21, .bRequest = 0x01, .wValue = (UInt16)(sortie << 8 | source), .wIndex = 0x0500,
-        .wLength = 2, .pData = d, .noDataTimeout = 200, .completionTimeout = 200 };
+        .bmRequestType = 0x21, .bRequest = 0x01, .wValue = (UInt16)((sortie + 1) << 8 | (source + 1)),
+        .wIndex = 0x0500, .wLength = 2, .pData = d, .noDataTimeout = 200, .completionTimeout = 200 };
     IOReturn r = (*m->commande)->ControlRequestTO(m->commande, 0, &q);
     return r ? r : q.wLenDone == 2 ? kIOReturnSuccess : kIOReturnUnderrun;
 }
 
-// Relie chaque voie du Mac à la sortie de même numéro ; ne touche pas aux autres points.
-static void ouvrir_voies(Moteur *m)
+// Met la carte d'accord avec la table voulue. Sous m->reglage.
+static kern_return_t accorder_table(Moteur *m)
 {
-    int ok = 0;
-    for (int v = 1; v <= FTU_VOIES; v++) {
-        kern_return_t r = moteur_melange(m, v, FTU_VOIES + v, 0);
-        if (!r) ok++;
-        else if (r == kIOUSBTransactionTimeout) break;
-    }
-    atomic_store(&m->voies_ouvertes, ok);
+    kern_return_t pire = kIOReturnSuccess;
+    int refus = 0;
+    for (int s = 0; s < FTU_VOIES; s++)
+        for (int e = 0; e < FTU_SOURCES; e++) {
+            int16_t g = m->voulue[s][e];
+            if (g == FTU_INTACT || g == m->envoyee[s][e]) continue;
+            kern_return_t r = envoyer_point(m, s, e, g);
+            if (!r) { m->envoyee[s][e] = g; continue; }
+            pire = r; refus++;
+            if (r == kIOUSBTransactionTimeout || r == kIOReturnNoDevice || r == kIOReturnNotReady) goto fin;  // inutile d'insister
+        }
+fin:
+    atomic_store(&m->refus, refus);
+    return pire;
 }
 
-kern_return_t moteur_ecoute(Moteur *m, Ecoute e)
+kern_return_t moteur_table(Moteur *m, const Table t)
 {
-    atomic_store(&m->ecoute, e);
-    if (e == ECOUTE_CARTE) return kIOReturnSuccess;
-    for (int sortie = 1; sortie <= FTU_VOIES; sortie++)
-        for (int entree = 1; entree <= FTU_VOIES; entree++) {
-            bool passe = e == ECOUTE_CENTRE && sortie <= 2 && entree <= 4;
-            kern_return_t r = moteur_melange(m, sortie, entree, passe ? 0 : FTU_COUPE);
-            if (r) return r;
-        }
-    return kIOReturnSuccess;
+    for (int s = 0; s < FTU_VOIES; s++)
+        for (int e = 0; e < FTU_SOURCES; e++)
+            if (t[s][e] > 0 && t[s][e] != FTU_INTACT) return kIOReturnBadArgument;
+    pthread_mutex_lock(&m->reglage);
+    memcpy(m->voulue, t, sizeof(Table));
+    kern_return_t r = accorder_table(m);
+    pthread_mutex_unlock(&m->reglage);
+    return r;
+}
+
+static void oublier_table(Table t)
+{
+    for (int s = 0; s < FTU_VOIES; s++) for (int e = 0; e < FTU_SOURCES; e++) t[s][e] = FTU_INTACT;
+}
+
+// Une carte réinitialisée a tout oublié : on lui renvoie tout.
+static void retablir_table(Moteur *m)
+{
+    pthread_mutex_lock(&m->reglage);
+    oublier_table(m->envoyee);
+    accorder_table(m);
+    pthread_mutex_unlock(&m->reglage);
 }
 
 static UInt8 trouver_tuyau(Interface i, UInt8 sens, UInt8 numero)
@@ -442,8 +477,7 @@ static void *fil_usb(void *ctx)
     IOReturn r = kIOReturnSuccess;
     int essais = 0, pause = PAUSE_MIN;
     while (!atomic_load(&m->arret)) {
-        ouvrir_voies(m);                       // une carte réinitialisée a tout oublié
-        moteur_ecoute(m, atomic_load(&m->ecoute));
+        retablir_table(m);
         r = preparer(m);
         if (!r) r = lancer_flux(m);
         int64_t avant = m->pos_entree;
@@ -513,6 +547,14 @@ static IOReturn allouer(Interface i, Transfert *t, int nb, UInt32 type)
     return kIOReturnSuccess;
 }
 
+// Au départ, chaque voie du Mac va à la sortie de même numéro ; le reste est laissé à la carte.
+static void initialiser_table(Moteur *m)
+{
+    pthread_mutex_init(&m->reglage, NULL);
+    oublier_table(m->voulue); oublier_table(m->envoyee);
+    for (int v = 0; v < FTU_VOIES; v++) m->voulue[v][FTU_VOIES + v] = 0;
+}
+
 Moteur *moteur_ouvrir(io_service_t carte, kern_return_t *erreur)
 {
     Moteur *m = calloc(1, sizeof *m);
@@ -522,6 +564,7 @@ Moteur *moteur_ouvrir(io_service_t carte, kern_return_t *erreur)
         mach_timebase_info(&tb);
         m->tics_s = 1e9 * tb.denom / tb.numer;
         m->pret = dispatch_semaphore_create(0);
+        initialiser_table(m);
         for (int i = 0; i < FILE_MAX; i++) m->tx[i].m = m;
         for (int i = 0; i < FILE_ENTREE; i++) m->rx[i].m = m;
 
@@ -645,6 +688,11 @@ void moteur_etat(Moteur *m, MoteurEtat *e)
     e->retard_max_us = atomic_load(&m->retard_max);
     e->gigue_max_us = atomic_load(&m->gigue_max);
     e->octets_sortie = atomic_load(&m->octets_sortie);
-    e->voies_ouvertes = atomic_load(&m->voies_ouvertes);
+    e->points_refuses = atomic_load(&m->refus);
     for (int v = 0; v < FTU_VOIES; v++) e->crete[v] = atomic_load(&m->crete[v]);
+}
+
+void moteur_niveaux(Moteur *m, float niveaux[2 * FTU_VOIES])
+{
+    for (int v = 0; v < 2 * FTU_VOIES; v++) niveaux[v] = atomic_exchange(&m->niveau[v], 0);
 }

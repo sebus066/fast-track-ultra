@@ -19,6 +19,8 @@ jobs:
         run: make -j3 IDENTITE=- CFLAGS="-O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -mmacosx-version-min=13.0 -fvisibility=hidden" all outils
       - name: Essayer face à une carte simulée
         run: make simulation
+      - name: Compiler l'app
+        run: make app IDENTITE=-
       - name: Contrôler le pilote
         run: |
           plutil -lint build/FastTrackUltra.driver/Contents/Info.plist

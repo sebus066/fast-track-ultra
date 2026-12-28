@@ -28,7 +28,7 @@ typedef struct {
     double   gigue_max_us;      // pire écart entre horloge lissée et mesure
     uint64_t octets_sortie;     // octets que l'USB confirme avoir envoyés
     float    crete[FTU_VOIES];  // plus fort niveau envoyé sur chaque sortie (0 à 1)
-    int      voies_ouvertes;    // sorties reliées au son du Mac dans la table de mixage interne
+    int      points_refuses;    // réglages de la table que la carte n'a pas acceptés
 } MoteurEtat;
 
 bool     moteur_frequence_valide(double hz);
@@ -40,17 +40,12 @@ void     moteur_fermer(Moteur *m);
 // Bloque jusqu'à ce que l'horloge de la carte soit calée (ou échec).
 kern_return_t moteur_demarrer(Moteur *m, uint32_t hz, int file_ms);
 void     moteur_arreter(Moteur *m);
-// Règle un point de la table de mixage interne. `source` : 1 à 8 = entrées, 9 à 16 = son du Mac.
-// Volatile : la carte l'oublie quand elle n'est plus alimentée, et ne permet pas de le relire.
-enum { FTU_COUPE = -32768 };    // sinon, gain en 1/256 dB, 0 au plus
-kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain);
-// Écoute directe : la carte envoie elle-même ses entrées vers ses sorties, sans passer par le Mac.
-typedef enum {
-    ECOUTE_CARTE,       // laisse la table telle que la carte l'a réglée
-    ECOUTE_CENTRE,      // entrées 1 à 4 au centre : sur les sorties 1 et 2, donc dans les deux écouteurs
-    ECOUTE_COUPEE,      // aucune entrée vers aucune sortie
-} Ecoute;
-kern_return_t moteur_ecoute(Moteur *m, Ecoute e);   // gardée, et rétablie après chaque reprise
+// Table de mixage interne : table[sortie][source], sources 0 à 7 = entrées, 8 à 15 = son du Mac.
+// Gain en 1/256 dB, 0 au plus. La carte ne permet pas de la relire et l'oublie sans alimentation :
+// le moteur la garde, n'envoie que ce qui change, et la renvoie entière après chaque reprise.
+enum { FTU_SOURCES = 16, FTU_COUPE = -32768, FTU_INTACT = 1 };   // FTU_INTACT : ne pas y toucher
+typedef int16_t Table[FTU_VOIES][FTU_SOURCES];
+kern_return_t moteur_table(Moteur *m, const Table t);
 bool     moteur_vivant(const Moteur *m);
 const char *moteur_etape(const Moteur *m);   // dernière étape tentée au démarrage
 
@@ -60,5 +55,7 @@ void     moteur_ecrire(Moteur *m, int64_t trame, uint32_t n, const float *src);
 void     moteur_repere(Moteur *m, double *trame, uint64_t *hote, uint64_t *serie);
 
 void     moteur_etat(Moteur *m, MoteurEtat *e);
+// Crêtes depuis le dernier appel : 8 entrées, puis les 8 voies du Mac.
+void     moteur_niveaux(Moteur *m, float niveaux[2 * FTU_VOIES]);
 
 #endif

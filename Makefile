@@ -93,8 +93,14 @@ build/essai_simule: essais/essai_simule.c src/moteur.c src/moteur.h
 	mkdir -p build
 	clang $(CFLAGS) -g -fsanitize=address,undefined $< $(CADRES) -o $@
 
-simulation: build/essai_simule
+# Les réglages vus par macOS, avec un faux hôte : table de mixage, écoute, mémoire des réglages.
+build/essai_reglages: essais/essai_reglages.c src/pilote.c src/moteur.c src/moteur.h
+	mkdir -p build
+	clang $(CFLAGS) -g -fsanitize=address,undefined $< src/moteur.c $(CADRES) -framework CoreAudio -o $@
+
+simulation: build/essai_simule build/essai_reglages
 	./build/essai_simule
+	./build/essai_reglages
 
 .PHONY: simulation
 
@@ -110,3 +116,44 @@ ecoute-non: build/ecoute
 	./build/ecoute coupee
 
 .PHONY: ecoute ecoute-non
+
+# L'app de réglage. Elle contient le pilote et sait l'installer.
+APP = build/Fast Track Ultra.app
+SOURCES_APP = app/Table.swift app/Carte.swift app/Interface.swift app/Lancement.swift
+
+app: build/app.fait
+build/app.fait: $(SOURCES_APP) app/Info.plist app/droits.plist app/icone.swift $(PILOTE)
+	rm -rf "$(APP)" build/icone.iconset
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources" build/icone.iconset
+	cp app/Info.plist "$(APP)/Contents/"
+	swiftc -parse-as-library app/icone.swift -o build/icone && ./build/icone build/icone.iconset
+	iconutil -c icns build/icone.iconset -o "$(APP)/Contents/Resources/Icone.icns"
+	swiftc -O -parse-as-library -target arm64-apple-macos13.0 $(SOURCES_APP) -o build/app-arm64 & \
+	swiftc -O -parse-as-library -target x86_64-apple-macos13.0 $(SOURCES_APP) -o build/app-x86_64 && wait $$!
+	lipo -create build/app-arm64 build/app-x86_64 -o "$(APP)/Contents/MacOS/FastTrackUltra"
+	ditto $(PILOTE) "$(APP)/Contents/Resources/FastTrackUltra.driver"
+	codesign -f -s "$(IDENTITE)" -o runtime --timestamp --entitlements app/droits.plist "$(APP)"
+	touch $@
+
+ouvrir: app
+	open "$(APP)"
+
+build/essai_table: app/Table.swift app/essai_table.swift
+	mkdir -p build
+	swiftc -parse-as-library $^ -o $@
+
+# L'interface avec de faux niveaux : gestes à la souris et images de contrôle dans build/.
+build/essai_interface: $(SOURCES_APP) app/essai_interface.swift
+	mkdir -p build
+	swiftc -D ESSAI -parse-as-library -target $(shell uname -m)-apple-macos13.0 $^ -o $@
+
+essai-interface: build/essai_interface
+	./build/essai_interface build
+
+.PHONY: essai-interface
+
+simulation: essai_table_lance
+essai_table_lance: build/essai_table
+	./build/essai_table
+
+.PHONY: app ouvrir essai_table_lance

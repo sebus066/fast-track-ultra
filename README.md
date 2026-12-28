@@ -58,6 +58,22 @@ entrées et sorties analogiques 1 et 2, plus le S/PDIF. Les autres voies restent
 
 La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en sortie, l'écoute de la piste activée.
 
+## L'app de réglage
+
+<img src="docs/app.png" alt="La console : une tranche par entrée et par paire de voies du Mac, avec curseur, panoramique et niveau.">
+
+```sh
+make ouvrir
+```
+
+- **Table de mixage** de la carte, séparée pour chaque casque et chaque sortie : niveau, panoramique, coupure.
+- **Niveaux** des 8 entrées et du son du Mac, avec témoin de saturation.
+- **Écoute directe**, fréquence, choix de la carte comme sortie ou entrée du Mac, pertes et reprises.
+- **Installation et mise à jour du pilote** depuis l'app.
+
+Les gains des entrées, le 48 V et les volumes des casques restent sur les boutons de la carte.
+L'app n'a pas encore été essayée avec une vraie carte.
+
 ## S'entendre sans logiciel
 
 Casque branché sur la prise **1** de la carte, boutons de volume au minimum :
@@ -94,7 +110,7 @@ instructions pour Windows et les anciens Mac concernent l'ancien pilote.
 | Débranchement en pleine lecture, longues sessions | ⏳ pas encore essayés |
 | Latence mesurée par câble | ⏳ à faire |
 | Écoute directe (`make ecoute`) | ✅ guitare entendue des deux côtés, dans le casque de la carte |
-| Réglage complet du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
+| App de réglage et table de mixage | ⏳ réussies face à une carte simulée, pas encore essayées sur la vraie |
 | Fast Track Ultra 8R | ❌ non prise en charge |
 
 Essais faits sur un Mac Apple Silicon, sous macOS 26.1. Le pilote est aussi compilé pour les Mac Intel, sans y avoir été essayé.

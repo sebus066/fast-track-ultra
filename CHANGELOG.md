@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.2.0 (à venir)
+
+- App de réglage : table de mixage, niveaux, écoute directe, fréquence, installation du pilote.
+- Le pilote garde toute la table de mixage et n'envoie à la carte que ce qui change.
+- Il mesure le niveau des 16 voies.
+- Nouveaux essais : réglages du pilote, table de mixage, gestes dans l'interface.
+
 ## 0.1.3 (28 décembre 2026)
 
 - Après une panne USB en plein jeu, le pilote réessaie jusqu'à ce que le son revienne. Avant, une seconde erreur

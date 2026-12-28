@@ -201,6 +201,7 @@ static Moteur *neuf(double hz)
     Moteur *m = calloc(1, sizeof *m);
     m->tics_s = C.tics_ms * 1000;
     m->pret = dispatch_semaphore_create(0);
+    initialiser_table(m);
     m->sortie = &p_sortie; m->entree = &p_entree; m->commande = &p_commande;
     for (int i = 0; i < FILE_MAX; i++) {
         m->tx[i] = (Transfert){ .m = m, .octets = calloc(MICRO, PAQUET_MAX), .paquets = calloc(MICRO, sizeof(IOUSBLowLatencyIsocFrame)) };
@@ -236,6 +237,8 @@ static void ordinaire(uint32_t hz, bool entree_dabord)
     Hote h = { .m = m }; pthread_t f; pthread_create(&f, NULL, jouer, &h);
     ms(900); atomic_store(&h.stop, true); pthread_join(f, NULL);
     verifier("tout ce que la carte recoit est intact et dans l'ordre", C.bonnes > hz / 2 && C.sauts == 0);
+    float n[16]; moteur_niveaux(m, n);
+    verifier("les niveaux montent des deux cotes", n[0] > 0 && n[7] > 0 && n[8] > 0 && n[15] > 0);
     verifier("tout ce que le Mac enregistre est intact", h.lues > hz / 2 && h.fausses == 0);
     verifier("aucun paquet perdu, aucune reprise", !m->perdus && !m->reprises);
     jeter(m);
@@ -292,20 +295,32 @@ static bool table_juste(bool centre)      // chaque entrée vers chaque sortie, 
     return true;
 }
 
+static void faire_table(Table t, bool centre)
+{
+    for (int s = 0; s < 8; s++) for (int e = 0; e < 16; e++)
+        t[s][e] = e < 8 ? (centre && s < 2 && e < 4 ? 0 : FTU_COUPE) : e == 8 + s ? 0 : FTU_INTACT;
+}
+
 static void ecoute(void)
 {
     puts("Ecoute directe dans les deux ecouteurs");
     Moteur *m = neuf(48000);
     for (int s = 0; s < 9; s++) for (int e = 0; e < 17; e++) C.table[s][e] = 77;
-    moteur_ecoute(m, ECOUTE_CENTRE);
+    Table t; faire_table(t, true);
+    moteur_table(m, t);
     verifier("se regle sans demarrer le son", C.table[1][1] == 0 && C.table[2][1] == 0 && C.table[3][1] == FTU_COUPE);
     moteur_demarrer(m, 48000, FTU_FILE_DEFAUT);
     verifier("tient avec le son du Mac", table_juste(true));
     for (int s = 0; s < 9; s++) for (int e = 0; e < 17; e++) C.table[s][e] = 77;   // carte réinitialisée
     C.coupe = true; ms(50);
     verifier("revient apres une panne", revient(m, 1500) && table_juste(true));
-    moteur_ecoute(m, ECOUTE_COUPEE);
+    faire_table(t, false); moteur_table(m, t);
     verifier("se coupe entierement", table_juste(false));
+    int avant = C.melanges;
+    t[4][2] = -6 * 256; moteur_table(m, t);
+    verifier("un seul curseur bouge : une seule commande", C.melanges == avant + 1 && C.table[5][3] == -6 * 256);
+    t[0][0] = 5;
+    verifier("un gain interdit est refuse en bloc", moteur_table(m, t) == kIOReturnBadArgument && C.melanges == avant + 1);
     jeter(m);
 }
 
