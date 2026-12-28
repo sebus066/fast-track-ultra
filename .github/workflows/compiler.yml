@@ -1,4 +1,4 @@
-# Compile le pilote et ses outils pour Mac à puce Apple et Intel. Aucun essai sonore : il faut une vraie carte.
+# Compile le pilote et ses outils pour Mac à puce Apple et Intel. Les essais utilisent une carte simulée.
 name: Compilation
 
 on:
@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compiler, avertissements interdits
         run: make -j3 IDENTITE=- CFLAGS="-O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -Wno-four-char-constants -mmacosx-version-min=13.0 -fvisibility=hidden" all outils
+      - name: Essayer face à une carte simulée
+        run: make simulation
       - name: Contrôler le pilote
         run: |
           plutil -lint build/FastTrackUltra.driver/Contents/Info.plist

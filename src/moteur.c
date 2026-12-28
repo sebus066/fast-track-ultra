@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef IOUSBInterfaceInterface300 **Interface;
 
@@ -24,7 +25,11 @@ enum {
     MASQUE       = ANNEAU - 1,
     CALAGE_MS    = 60,                 // durée de calage de l'horloge
     AVANCE_MS    = 12,                 // délai avant la première trame programmée
-    REPRISES_MAX = 5,                  // incidents tolérés par fenêtre de 10 s
+    RESERVE      = 2,                  // tampons de sortie en plus de la file (voir soumettre_sortie)
+    DEPARTS_MAX  = 5,                  // tentatives avant de déclarer un démarrage impossible
+    PAUSE_MIN    = 20,                 // ms entre deux tentatives, doublées à chaque échec
+    PAUSE_MAX    = 1000,
+    SILENCE_MS   = 200,                // sans rien recevoir, le flux est considéré comme perdu
 };
 
 typedef struct {
@@ -179,7 +184,9 @@ static bool soumettre_sortie(Moteur *m, const int tailles[MICRO])
 {
     Transfert *t = &m->tx[m->tx_suivant];
     if (t->en_vol) return false;
-    m->tx_suivant = (m->tx_suivant + 1) % m->file;
+    // Une réception peut être annoncée avant l'envoi du même instant : la réserve évite de
+    // réclamer un tampon que le noyau n'a pas encore rendu.
+    m->tx_suivant = (m->tx_suivant + 1) % (m->file + RESERVE);
 
     UInt8 *p = t->octets;
     int64_t s = m->pos_sortie;
@@ -417,30 +424,36 @@ static void *fil_usb(void *ctx)
     CFRunLoopAddSource(m->boucle, b, kCFRunLoopDefaultMode);
     temps_reel(m);
 
-    int essais = 0;
-    uint64_t fenetre = mach_absolute_time();
-    ouvrir_voies(m);
-    IOReturn r = preparer(m);
-    while (!r && !atomic_load(&m->arret)) {
-        r = lancer_flux(m);
-        int64_t avant = -1;
+    // Tant que le démarrage n'est pas annoncé, les échecs sont comptés. Ensuite, un logiciel compte
+    // sur nous : on réessaie jusqu'à l'arrêt, sinon la carte resterait muette pour de bon.
+    IOReturn r = kIOReturnSuccess;
+    int essais = 0, pause = PAUSE_MIN;
+    while (!atomic_load(&m->arret)) {
+        ouvrir_voies(m);                       // une carte réinitialisée a tout oublié
+        r = preparer(m);
+        if (!r) r = lancer_flux(m);
+        int64_t avant = m->pos_entree;
+        uint64_t vu = mach_absolute_time();
         while (!r && !m->incident && !atomic_load(&m->arret)) {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
-            if (m->pos_entree == avant) m->incident = true;   // plus rien ne vient de la carte
-            avant = m->pos_entree;
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);   // peut rendre la main plus tôt
+            uint64_t t = mach_absolute_time();
+            if (m->pos_entree != avant) { avant = m->pos_entree; vu = t; }
+            else if ((double)(t - vu) > SILENCE_MS * m->tics_s / 1000) m->incident = true;
         }
+        atomic_store(&m->actif, false);
         vider(m);
         if (m->en_vol > 0) { r = kIOReturnBusy; break; }
         if (atomic_load(&m->arret)) break;
-        uint64_t t = mach_absolute_time();
-        if ((t - fenetre) > 10 * m->tics_s) { fenetre = t; essais = 0; }
-        if (++essais > REPRISES_MAX) { r = kIOReturnIOError; break; }
+        if (!m->signale && ++essais >= DEPARTS_MAX) { if (!r) r = kIOReturnIOError; break; }
         atomic_fetch_add(&m->reprises, 1);
-        r = preparer(m);
+        if (m->nb_ms > 2000) pause = PAUSE_MIN;               // le flux tenait bien avant l'incident
+        m->nb_ms = 0;
+        for (int i = 0; i < pause && !atomic_load(&m->arret); i += 10) usleep(10000);
+        pause = pause * 2 < PAUSE_MAX ? pause * 2 : PAUSE_MAX;
     }
 
     atomic_store(&m->actif, false);
-    if (r) atomic_store(&m->mort, true);
+    if (r && !atomic_load(&m->arret)) atomic_store(&m->mort, true);
     (*m->sortie)->SetAlternateInterface(m->sortie, 0);
     (*m->entree)->SetAlternateInterface(m->entree, 0);
     CFRunLoopRemoveSource(m->boucle, a, kCFRunLoopDefaultMode);
@@ -548,7 +561,7 @@ kern_return_t moteur_demarrer(Moteur *m, uint32_t hz, int file_ms)
 {
     if (m->fil_lance) return kIOReturnBusy;
     if (m->en_vol > 0) return kIOReturnNotReady;
-    if (!moteur_frequence_valide(hz) || file_ms < 3 || file_ms > FILE_MAX) return kIOReturnBadArgument;
+    if (!moteur_frequence_valide(hz) || file_ms < 3 || file_ms > FILE_MAX - RESERVE) return kIOReturnBadArgument;
     m->hz = hz; m->file = file_ms;
     m->pos_entree = m->pos_sortie = 0;
     atomic_store(&m->arret, false);

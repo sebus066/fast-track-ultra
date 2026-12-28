@@ -24,7 +24,7 @@ noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
 > [!IMPORTANT]
-> **Version 0.1.2, en développement.** L'enregistrement fonctionne. Le son par les sorties de la carte n'a pas encore
+> **Version 0.1.3, en développement.** L'enregistrement fonctionne. Le son par les sorties de la carte n'a pas encore
 > été entendu : baissez ses volumes avant le premier essai.
 
 ## Installer
@@ -76,10 +76,11 @@ instructions pour Windows et les anciens Mac concernent l'ancien pilote.
 | 44,1 / 48 / 88,2 / 96 kHz | ✅ dans les deux sens, sur des essais de quelques secondes |
 | Tampons de 64 trames | ✅ par simulation de l'hôte, à 44,1, 48 et 96 kHz |
 | Sorties de la carte, casques compris | ⏳ données envoyées sans erreur, son pas encore entendu |
-| Reprise après un blocage | ⏳ ajoutée en 0.1.2, pas encore vue en conditions réelles |
+| Reprise après une panne USB | ⏳ réussie face à une carte simulée, pas encore vue sur la vraie |
 | MIDI | ⏳ port reconnu par macOS sans pilote, pas encore essayé avec des notes |
 | Entrées 3 à 6 | ⏳ pas encore essayées, bloc secteur nécessaire |
-| Branchement à chaud, longues sessions | ⏳ pas encore essayés |
+| Débranchement et rebranchement | ✅ la carte réapparaît, essayé deux fois sans musique en cours |
+| Débranchement en pleine lecture, longues sessions | ⏳ pas encore essayés |
 | Latence mesurée par câble | ⏳ à faire |
 | Réglage du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
 | Fast Track Ultra 8R | ❌ non prise en charge |
@@ -94,6 +95,7 @@ Essais faits sur un Mac Apple Silicon, sous macOS 26.1. Le pilote est aussi comp
 | `make etat` | affiche les compteurs du pilote et la sortie choisie dans macOS |
 | `make bip` | joue des bips doux sur les sorties 1 et 2 de la carte |
 | `make endurance` | démarre et arrête la carte 60 fois de suite, en silence, sans autre logiciel qui l'utilise |
+| `make simulation` | essaie le moteur contre une carte simulée et ses pannes, sans matériel ni son |
 | `make midi` | liste les ports MIDI et compte les notes reçues |
 
 ## Dépannage
@@ -107,6 +109,7 @@ dans ses réglages.
 **La carte reste muette d'un coup.** Débranchez et rebranchez son câble USB. La 0.1.1 pouvait rester bloquée après un
 démarrage raté. C'est arrivé une fois, juste après la validation d'un plugin (`auval`) pendant que Live jouait ; la
 cause exacte n'est pas connue. Depuis la 0.1.2, le pilote referme et rouvre la carte quand elle refuse de démarrer.
+Depuis la 0.1.3, il réessaie aussi tant qu'un logiciel l'utilise.
 
 ## Fonctionnement
 
@@ -115,6 +118,7 @@ cause exacte n'est pas connue. Depuis la 0.1.2, le pilote referme et rouvre la c
 - `src/pilote.c` présente la carte à Core Audio (AudioServerPlugIn).
 - `essais/essai_moteur.c` et `essais/essai_pilote.c` vérifient chaque partie sans rien installer et n'envoient que du
   silence. `make essai` lance le second, carte branchée et pilote non installé (sinon, il occupe déjà la carte).
+- `essais/essai_simule.c` remplace la carte par une fausse, qui perd des paquets, se tait ou refuse des réglages.
 - `docs/source/` contient le modèle 3D de la bannière (`make banniere`) et le texte de la notice (`make notice`).
 
 ## Participer

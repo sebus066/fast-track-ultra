@@ -18,6 +18,7 @@ Relisez ce que vous collez : retirez les noms ou chemins personnels.
 
 ```sh
 make IDENTITE=- all outils   # le pilote et tous les outils
+make simulation              # pannes simulées, sans carte
 make desinstaller            # libère la carte avant les essais directs
 make essai                   # essai silencieux du pilote, sans l'installer
 ```

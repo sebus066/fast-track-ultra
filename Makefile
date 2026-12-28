@@ -87,3 +87,13 @@ banniere: docs/source/banniere.swift
 outils: build/bip build/etat build/niveau build/midi build/endurance
 
 .PHONY: notice banniere outils
+
+# Le moteur face à une carte simulée : ni matériel ni son. Avec les contrôles de mémoire de clang.
+build/essai_simule: essais/essai_simule.c src/moteur.c src/moteur.h
+	mkdir -p build
+	clang $(CFLAGS) -g -fsanitize=address,undefined $< $(CADRES) -o $@
+
+simulation: build/essai_simule
+	./build/essai_simule
+
+.PHONY: simulation

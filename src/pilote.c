@@ -61,10 +61,20 @@ static void prevenir_liste(void)
     prevenir(kAudioObjectPlugInObject, kAudioObjectPropertyOwnedObjects);
 }
 
+// La carte est-elle encore branchée ? (son identifiant disparaît avec elle)
+static bool encore_la(uint64_t id)
+{
+    io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id));
+    if (s) IOObjectRelease(s);
+    return s != 0;
+}
+
+// Réessaie tant que la carte est branchée : un logiciel peut garder longtemps l'ancienne session.
 static void brancher(io_service_t carte, int essai)
 {
     uint64_t id = 0;
     IORegistryEntryGetRegistryEntryID(carte, &id);
+    if (essai && !encore_la(id)) { IOObjectRelease(carte); return; }
     kern_return_t r = kIOReturnBusy;
     bool ouvert = false;
     pthread_mutex_lock(&g_verrou);
@@ -90,12 +100,10 @@ static void brancher(io_service_t carte, int essai)
         os_log(journal(), "carte prete");
         IOObjectRelease(carte);
         prevenir_liste();
-    } else if (essai < 60) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), g_file,
-                       ^{ brancher(carte, essai + 1); });
     } else {
-        os_log_error(journal(), "ouverture impossible : 0x%x", r);
-        IOObjectRelease(carte);
+        if (essai == 20) os_log_error(journal(), "ouverture toujours impossible : 0x%x", r);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (essai < 20 ? 500 : 2000) * NSEC_PER_MSEC), g_file,
+                       ^{ brancher(carte, essai < 100 ? essai + 1 : essai); });
     }
 }
 
@@ -158,6 +166,16 @@ static AudioStreamBasicDescription format(Float64 hz)
         .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
         .mBytesPerPacket = 4 * FTU_VOIES, .mFramesPerPacket = 1, .mBytesPerFrame = 4 * FTU_VOIES,
         .mChannelsPerFrame = FTU_VOIES, .mBitsPerChannel = 32 };
+}
+
+// Une ligne au journal par session, pour comprendre après coup ce qui s'est passé.
+static void bilan(Moteur *m)
+{
+    MoteurEtat e;
+    moteur_etat(m, &e);
+    os_log(journal(), "fin de session : %.0f s a %u Hz, perdus %llu, reprises %llu, tardives %llu",
+           (double)e.trames_entree / atomic_load(&g_hz), atomic_load(&g_hz), e.paquets_perdus, e.reprises,
+           e.trames_tardives);
 }
 
 static CFStringRef texte_etat(void)
@@ -485,6 +503,7 @@ static OSStatus P_Arreter(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32
     if (g_clients > 0 && --g_clients == 0) {
         Moteur *m = atomic_load(&g_moteur);
         if (m) moteur_arreter(m);
+        if (m && g_demarre) bilan(m);
         g_demarre = false;
     }
     pthread_mutex_unlock(&g_verrou);

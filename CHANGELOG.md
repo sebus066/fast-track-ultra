@@ -1,11 +1,17 @@
 # Journal des versions
 
-## Depuis la 0.1.2
+## 0.1.3 (28 décembre 2026)
+
+- Après une panne USB en plein jeu, le pilote réessaie jusqu'à ce que le son revienne. Avant, une seconde erreur
+  pendant la reprise rendait la carte muette jusqu'à la fermeture des logiciels de musique.
+- Il rétablit la table de mixage interne après chaque reprise.
+- Il ne prend plus pour une panne une réception annoncée juste avant l'envoi du même instant.
+- Une carte rebranchée est reprise même si un logiciel a gardé longtemps l'ancienne session.
+- Une ligne de bilan par session dans le journal de macOS.
+- Nouvel essai `make simulation` : le moteur face à une carte simulée et à ses pannes.
 
 - Notice en français de la carte et du pilote, en PDF.
 - Nouvelle présentation du dépôt, bannière en 3D, compilation vérifiée à chaque changement.
-
-Le pilote lui-même n'a pas changé.
 
 ## 0.1.2 (28 décembre 2026)
 
