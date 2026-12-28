@@ -13,10 +13,11 @@
 #include <string.h>
 
 enum { ID_CARTE = 2, ID_ENTREE = 3, ID_SORTIE = 4 };
-enum { PROP_ETAT = 'ftuE' };
+enum { PROP_ETAT = 'ftuE', PROP_ECOUTE = 'ftuD' };
 #define UID_CARTE  CFSTR("fr.sebus.fasttrackultra:0763:2080")
 #define UID_MODELE CFSTR("fr.sebus.fasttrackultra:modele")
 #define CLE_FREQUENCE CFSTR("frequence")
+#define CLE_ECOUTE    CFSTR("ecoute")
 
 static const Float64 FREQUENCES[] = { 44100, 48000, 88200, 96000 };
 enum { NB_FREQUENCES = 4 };
@@ -33,6 +34,7 @@ static bool g_demarre;
 static _Atomic(Moteur *) g_moteur;
 static _Atomic bool g_present;
 static _Atomic uint32_t g_hz = 48000;
+static _Atomic int g_ecoute = ECOUTE_CARTE;
 static _Atomic uint32_t g_flux_actifs = 3;    // bit 0 : entrée, bit 1 : sortie
 
 static os_log_t journal(void)
@@ -53,6 +55,27 @@ static void prevenir(AudioObjectID id, AudioObjectPropertySelector s)
 {
     AudioObjectPropertyAddress a = { s, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     g_hote->PropertiesChanged(g_hote, id, 1, &a);
+}
+
+static const char *const ECOUTES[] = { "carte", "centre", "coupee" };   // dans l'ordre d'Ecoute
+
+static int ecoute_nommee(CFTypeRef t)
+{
+    if (t && CFGetTypeID(t) == CFStringGetTypeID())
+        for (int i = 0; i < 3; i++) {
+            CFStringRef n = CFStringCreateWithCString(NULL, ECOUTES[i], kCFStringEncodingUTF8);
+            bool oui = CFEqual(n, t);
+            CFRelease(n);
+            if (oui) return i;
+        }
+    return -1;
+}
+
+// Sous g_verrou. La table se règle sans démarrer le son : aucun logiciel n'a besoin d'être ouvert.
+static void appliquer_ecoute(Moteur *m)
+{
+    kern_return_t r = moteur_ecoute(m, (Ecoute)atomic_load(&g_ecoute));
+    if (r) os_log_error(journal(), "ecoute directe : 0x%x", r);
 }
 
 static void prevenir_liste(void)
@@ -88,6 +111,7 @@ static void brancher(io_service_t carte, int essai)
     if (!ancien) {
         Moteur *m = moteur_ouvrir(carte, &r);
         if (m) {
+            appliquer_ecoute(m);
             g_registre = id;
             atomic_store(&g_moteur, m);
             atomic_store(&g_present, true);
@@ -202,7 +226,7 @@ typedef struct {
     union {
         UInt32 u32[16]; Float64 f64; CFStringRef texte; AudioObjectID ids[4];
         AudioStreamBasicDescription format; AudioStreamRangedDescription formats[NB_FREQUENCES];
-        AudioValueRange plages[NB_FREQUENCES]; AudioServerPlugInCustomPropertyInfo perso[1];
+        AudioValueRange plages[NB_FREQUENCES]; AudioServerPlugInCustomPropertyInfo perso[2];
         UInt8 disposition[offsetof(AudioChannelLayout, mChannelDescriptions)
                           + FTU_VOIES * sizeof(AudioChannelDescription)];
     } v;
@@ -304,7 +328,10 @@ static OSStatus lire_carte(const AudioObjectPropertyAddress *a, Valeur *x)
     case kAudioObjectPropertyCustomPropertyInfoList:
         x->v.perso[0] = (AudioServerPlugInCustomPropertyInfo){ PROP_ETAT,
             kAudioServerPlugInCustomPropertyDataTypeCFString, kAudioServerPlugInCustomPropertyDataTypeNone };
-        x->element = x->taille = sizeof x->v.perso[0]; return 0;
+        x->v.perso[1] = x->v.perso[0]; x->v.perso[1].mSelector = PROP_ECOUTE;
+        x->element = sizeof x->v.perso[0]; x->taille = sizeof x->v.perso; return 0;
+    case PROP_ECOUTE:
+        return v_texte(x, CFStringCreateWithCString(NULL, ECOUTES[atomic_load(&g_ecoute)], kCFStringEncodingUTF8));
     case PROP_ETAT: return v_texte(x, texte_etat());
     }
     return kAudioHardwareUnknownPropertyError;
@@ -363,7 +390,7 @@ static Boolean P_Existe(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pi
 
 static bool modifiable(AudioObjectID id, AudioObjectPropertySelector s)
 {
-    if (id == ID_CARTE) return s == kAudioDevicePropertyNominalSampleRate;
+    if (id == ID_CARTE) return s == kAudioDevicePropertyNominalSampleRate || s == PROP_ECOUTE;
     if (id == ID_ENTREE || id == ID_SORTIE)
         return s == kAudioStreamPropertyIsActive || s == kAudioStreamPropertyVirtualFormat
             || s == kAudioStreamPropertyPhysicalFormat;
@@ -423,6 +450,20 @@ static OSStatus demander_frequence(Float64 hz)
     return 0;
 }
 
+static OSStatus regler_ecoute(CFStringRef nom)
+{
+    int e = ecoute_nommee(nom);
+    if (e < 0) return kAudioHardwareIllegalOperationError;
+    pthread_mutex_lock(&g_verrou);
+    atomic_store(&g_ecoute, e);
+    Moteur *m = atomic_load(&g_moteur);
+    if (m && atomic_load(&g_present)) appliquer_ecoute(m);
+    pthread_mutex_unlock(&g_verrou);
+    g_hote->WriteToStorage(g_hote, CLE_ECOUTE, nom);
+    prevenir(ID_CARTE, PROP_ECOUTE);
+    return 0;
+}
+
 static OSStatus P_Ecrire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a,
                          UInt32 tq, const void *q, UInt32 taille, const void *src)
 {
@@ -430,6 +471,8 @@ static OSStatus P_Ecrire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t p
     if (!src) return kAudioHardwareIllegalOperationError;
     if (!P_Existe(p, id, pid, a)) return kAudioHardwareUnknownPropertyError;
     if (!modifiable(id, a->mSelector)) return kAudioHardwareUnsupportedOperationError;
+    if (id == ID_CARTE && a->mSelector == PROP_ECOUTE)
+        return taille == sizeof(CFStringRef) ? regler_ecoute(*(const CFStringRef *)src) : kAudioHardwareBadPropertySizeError;
     if (id == ID_CARTE)
         return taille == sizeof(Float64) ? demander_frequence(*(const Float64 *)src) : kAudioHardwareBadPropertySizeError;
     if (a->mSelector == kAudioStreamPropertyIsActive) {
@@ -460,7 +503,7 @@ static Moteur *rouvrir(void)
         if (i) usleep(50000);
         m = moteur_ouvrir(carte, &r);
     }
-    if (m) { atomic_store(&g_moteur, m); IOObjectRelease(carte); return m; }
+    if (m) { appliquer_ecoute(m); atomic_store(&g_moteur, m); IOObjectRelease(carte); return m; }
     os_log_error(journal(), "reouverture impossible : 0x%x", r);
     atomic_store(&g_present, false);          // retirée de la liste, puis nouvel essai en tâche de fond
     dispatch_async(g_file, ^{ prevenir_liste(); brancher(carte, 0); });
@@ -561,6 +604,12 @@ static OSStatus P_Initialiser(AudioServerPlugInDriverRef p, AudioServerPlugInHos
         int hz = 0;
         if (CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, kCFNumberIntType, &hz)
             && moteur_frequence_valide(hz)) atomic_store(&g_hz, (uint32_t)hz);
+        CFRelease(v);
+    }
+    v = NULL;
+    if (!hote->CopyFromStorage(hote, CLE_ECOUTE, &v) && v) {
+        int e = ecoute_nommee(v);
+        if (e >= 0) atomic_store(&g_ecoute, e);
         CFRelease(v);
     }
     g_file = dispatch_queue_create("fr.sebus.fasttrackultra.usb", DISPATCH_QUEUE_SERIAL);

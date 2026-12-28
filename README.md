@@ -58,6 +58,17 @@ entrées et sorties analogiques 1 et 2, plus le S/PDIF. Les autres voies restent
 
 La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en sortie, l'écoute de la piste activée.
 
+## S'entendre sans logiciel
+
+Casque branché sur la prise **1** de la carte, boutons de volume au minimum :
+
+```sh
+make ecoute          # entrées 1 à 4 dans les deux écouteurs, sans retard
+make ecoute-non      # coupe cette écoute, pour ne s'entendre qu'à travers un logiciel
+```
+
+Le réglage est gardé et rétabli à chaque branchement. Le son est celui de l'instrument, sans simulation d'ampli.
+
 ## Notices
 
 | Document | Contenu |
@@ -82,7 +93,8 @@ instructions pour Windows et les anciens Mac concernent l'ancien pilote.
 | Débranchement et rebranchement | ✅ la carte réapparaît, essayé deux fois sans musique en cours |
 | Débranchement en pleine lecture, longues sessions | ⏳ pas encore essayés |
 | Latence mesurée par câble | ⏳ à faire |
-| Réglage du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
+| Écoute directe (`make ecoute`) | ⏳ réussie face à une carte simulée, pas encore entendue |
+| Réglage complet du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
 | Fast Track Ultra 8R | ❌ non prise en charge |
 
 Essais faits sur un Mac Apple Silicon, sous macOS 26.1. Le pilote est aussi compilé pour les Mac Intel, sans y avoir été essayé.

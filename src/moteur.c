@@ -72,7 +72,7 @@ struct Moteur {
     _Atomic double frequence, retard_max, gigue_max;
     _Atomic uint64_t octets_sortie;
     _Atomic float crete[FTU_VOIES];
-    _Atomic int voies_ouvertes;
+    _Atomic int voies_ouvertes, ecoute;
 
     // Repère publié, protégé par un compteur pair/impair
     _Atomic uint32_t version;
@@ -334,6 +334,19 @@ static void ouvrir_voies(Moteur *m)
     atomic_store(&m->voies_ouvertes, ok);
 }
 
+kern_return_t moteur_ecoute(Moteur *m, Ecoute e)
+{
+    atomic_store(&m->ecoute, e);
+    if (e == ECOUTE_CARTE) return kIOReturnSuccess;
+    for (int sortie = 1; sortie <= FTU_VOIES; sortie++)
+        for (int entree = 1; entree <= FTU_VOIES; entree++) {
+            bool passe = e == ECOUTE_CENTRE && sortie <= 2 && entree <= 4;
+            kern_return_t r = moteur_melange(m, sortie, entree, passe ? 0 : FTU_COUPE);
+            if (r) return r;
+        }
+    return kIOReturnSuccess;
+}
+
 static UInt8 trouver_tuyau(Interface i, UInt8 sens, UInt8 numero)
 {
     UInt8 nb = 0;
@@ -430,6 +443,7 @@ static void *fil_usb(void *ctx)
     int essais = 0, pause = PAUSE_MIN;
     while (!atomic_load(&m->arret)) {
         ouvrir_voies(m);                       // une carte réinitialisée a tout oublié
+        moteur_ecoute(m, atomic_load(&m->ecoute));
         r = preparer(m);
         if (!r) r = lancer_flux(m);
         int64_t avant = m->pos_entree;

@@ -84,7 +84,7 @@ banniere: docs/source/banniere.swift
 	swiftc -O $< -o build/banniere
 	./build/banniere docs/banniere.png
 
-outils: build/bip build/etat build/niveau build/midi build/endurance
+outils: build/ecoute build/bip build/etat build/niveau build/midi build/endurance
 
 .PHONY: notice banniere outils
 
@@ -97,3 +97,16 @@ simulation: build/essai_simule
 	./build/essai_simule
 
 .PHONY: simulation
+
+build/ecoute: essais/ecoute.c
+	mkdir -p build
+	clang $(CFLAGS) $< -framework CoreAudio -framework CoreFoundation -o $@
+
+# La carte envoie ses entrées 1 à 4 dans les deux écouteurs de son casque, sans logiciel ouvert.
+ecoute: build/ecoute
+	./build/ecoute centre
+
+ecoute-non: build/ecoute
+	./build/ecoute coupee
+
+.PHONY: ecoute ecoute-non

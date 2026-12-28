@@ -7,6 +7,8 @@
 - Il rétablit la table de mixage interne après chaque reprise.
 - Il ne prend plus pour une panne une réception annoncée juste avant l'envoi du même instant.
 - Une carte rebranchée est reprise même si un logiciel a gardé longtemps l'ancienne session.
+- Écoute directe : `make ecoute` envoie les entrées 1 à 4 dans les deux écouteurs du casque de la carte, sans
+  logiciel ouvert.
 - Une ligne de bilan par session dans le journal de macOS.
 - Nouvel essai `make simulation` : le moteur face à une carte simulée et à ses pannes.
 

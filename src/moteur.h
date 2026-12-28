@@ -44,6 +44,13 @@ void     moteur_arreter(Moteur *m);
 // Volatile : la carte l'oublie quand elle n'est plus alimentée, et ne permet pas de le relire.
 enum { FTU_COUPE = -32768 };    // sinon, gain en 1/256 dB, 0 au plus
 kern_return_t moteur_melange(Moteur *m, int sortie, int source, int16_t gain);
+// Écoute directe : la carte envoie elle-même ses entrées vers ses sorties, sans passer par le Mac.
+typedef enum {
+    ECOUTE_CARTE,       // laisse la table telle que la carte l'a réglée
+    ECOUTE_CENTRE,      // entrées 1 à 4 au centre : sur les sorties 1 et 2, donc dans les deux écouteurs
+    ECOUTE_COUPEE,      // aucune entrée vers aucune sortie
+} Ecoute;
+kern_return_t moteur_ecoute(Moteur *m, Ecoute e);   // gardée, et rétablie après chaque reprise
 bool     moteur_vivant(const Moteur *m);
 const char *moteur_etape(const Moteur *m);   // dernière étape tentée au démarrage
 

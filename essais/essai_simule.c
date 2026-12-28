@@ -22,6 +22,7 @@ static struct {
     bool coupe, silence, absente;       // erreur au prochain envoi ; plus de réponse ; débranchée
     int64_t derniere; uint64_t bonnes, sauts; bool suivie;
     int melanges;
+    int16_t table[9][17];               // table de mixage : [sortie][source]
     bool entree_dabord;                 // ordre d'annonce de deux transferts simultanés
     _Atomic bool fini;
 } C;
@@ -122,7 +123,11 @@ static IOReturn f_commande(void *s, UInt8 p, IOUSBDevRequestTO *q)
 {
     (void)p;
     if (C.absente) return kIOReturnNoDevice;
-    if (s == &p_commande) C.melanges++;
+    if (s == &p_commande) {
+        C.melanges++;
+        const UInt8 *d = q->pData;
+        C.table[q->wValue >> 8][q->wValue & 0xff] = (int16_t)(d[0] | d[1] << 8);
+    }
     q->wLenDone = q->wLength; return 0;
 }
 static IOReturn f_bus(void *s, UInt64 *n, AbsoluteTime *t)
@@ -279,6 +284,31 @@ static void pannes(void)
     jeter(m);
 }
 
+static bool table_juste(bool centre)      // chaque entrée vers chaque sortie, et le son du Mac intact
+{
+    for (int s = 1; s <= 8; s++) for (int e = 1; e <= 8; e++)
+        if (C.table[s][e] != (centre && s <= 2 && e <= 4 ? 0 : FTU_COUPE)) return false;
+    for (int s = 1; s <= 8; s++) if (C.table[s][8 + s] != 0) return false;
+    return true;
+}
+
+static void ecoute(void)
+{
+    puts("Ecoute directe dans les deux ecouteurs");
+    Moteur *m = neuf(48000);
+    for (int s = 0; s < 9; s++) for (int e = 0; e < 17; e++) C.table[s][e] = 77;
+    moteur_ecoute(m, ECOUTE_CENTRE);
+    verifier("se regle sans demarrer le son", C.table[1][1] == 0 && C.table[2][1] == 0 && C.table[3][1] == FTU_COUPE);
+    moteur_demarrer(m, 48000, FTU_FILE_DEFAUT);
+    verifier("tient avec le son du Mac", table_juste(true));
+    for (int s = 0; s < 9; s++) for (int e = 0; e < 17; e++) C.table[s][e] = 77;   // carte réinitialisée
+    C.coupe = true; ms(50);
+    verifier("revient apres une panne", revient(m, 1500) && table_juste(true));
+    moteur_ecoute(m, ECOUTE_COUPEE);
+    verifier("se coupe entierement", table_juste(false));
+    jeter(m);
+}
+
 static void departs(void)
 {
     puts("La carte refuse le premier demarrage");
@@ -310,7 +340,7 @@ int main(void)
     pthread_t p; pthread_create(&p, NULL, battre, NULL);
     ordinaire(44100, false); ordinaire(48000, false); ordinaire(88200, false); ordinaire(96000, false);
     ordinaire(48000, true);
-    departs(); pannes();
+    departs(); ecoute(); pannes();
     atomic_store(&C.fini, true); pthread_join(p, NULL);
     printf("%d faute(s)\n", g_fautes);
     return g_fautes != 0;
