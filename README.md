@@ -31,6 +31,10 @@ noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n
 
 Il faut macOS 13 ou plus récent, sur Mac à puce Apple ou Intel.
 
+> [!NOTE]
+> L'image disque n'est pas encore jointe à la 0.2.1 : elle attend sa certification par Apple, sans laquelle macOS la
+> bloquerait. D'ici là, dépliez « Compiler soi-même » plus bas.
+
 1. Téléchargez l'image disque **Fast-Track-Ultra-….dmg** dans les
    [versions publiées](https://github.com/sebus066/fast-track-ultra/releases) et ouvrez-la.
 2. Quittez vos logiciels de musique et baissez les volumes de la carte.

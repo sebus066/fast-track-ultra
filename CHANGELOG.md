@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.2.1 (à venir)
+## 0.2.1 (28 décembre 2026)
 
 - Installeur à double-cliquer : une image disque contenant l'app, qui installe le pilote et se range dans Applications.
 - L'app peut retirer le pilote, et ne remplace jamais une version plus récente.
@@ -8,7 +8,7 @@
 - Page Effets : les six réverbérations et les deux échos de la carte, avec volume, durée, répétitions, dosage par source
   et par casque. Le pilote garde ces réglages et les renvoie à la carte après une coupure. À confirmer à l'oreille.
 - L'effet s'entend au choix dans les casques, sur le Mac ou les deux. Côté Mac, l'app calcule le sien.
-  À volume plein, il est à peu près aussi fort que le son direct, et ses crêtes sont arrondies au lieu de saturer.
+  À volume plein, il est à peu près aussi fort que le son direct, et ses crêtes sont arrondies au lieu de saturer. Vérifié à l'oreille.
 - Les scènes et l'annulation comprennent aussi l'effet.
 
 ## 0.2.0 (28 décembre 2026)
