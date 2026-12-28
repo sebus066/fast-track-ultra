@@ -1,0 +1,576 @@
+// Pilote Core Audio (AudioServerPlugIn) de la Fast Track Ultra.
+// Présente la carte à macOS ; tout l'échange USB est dans moteur.c.
+#include "moteur.h"
+
+#include <CoreAudio/AudioServerPlugIn.h>
+#include <IOKit/usb/IOUSBLib.h>
+#include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
+#include <os/log.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <string.h>
+
+enum { ID_CARTE = 2, ID_ENTREE = 3, ID_SORTIE = 4 };
+enum { PROP_ETAT = 'ftuE' };
+#define UID_CARTE  CFSTR("fr.sebus.fasttrackultra:0763:2080")
+#define UID_MODELE CFSTR("fr.sebus.fasttrackultra:modele")
+#define CLE_FREQUENCE CFSTR("frequence")
+
+static const Float64 FREQUENCES[] = { 44100, 48000, 88200, 96000 };
+enum { NB_FREQUENCES = 4 };
+
+static AudioServerPlugInHostRef g_hote;
+static _Atomic ULONG g_refs = 1;
+static dispatch_queue_t g_file;               // arrivées et départs de la carte
+static pthread_mutex_t g_verrou = PTHREAD_MUTEX_INITIALIZER;
+// Protégés par g_verrou
+static uint64_t g_registre;                   // identifiant IOKit de la carte branchée
+static int g_clients;
+static bool g_demarre;
+// Lisibles sans verrou
+static _Atomic(Moteur *) g_moteur;
+static _Atomic bool g_present;
+static _Atomic uint32_t g_hz = 48000;
+static _Atomic uint32_t g_flux_actifs = 3;    // bit 0 : entrée, bit 1 : sortie
+
+static os_log_t journal(void)
+{
+    static os_log_t j; static dispatch_once_t une;
+    dispatch_once(&une, ^{ j = os_log_create("fr.sebus.fasttrackultra", "pilote"); });
+    return j;
+}
+
+// Marges de sécurité, en trames. L'entrée arrive par blocs de 1 ms ; la sortie est confiée
+// à l'USB FTU_FILE_DEFAUT ms à l'avance.
+static UInt32 marge_entree(void) { return atomic_load(&g_hz) * 2 / 1000; }
+static UInt32 marge_sortie(void) { return atomic_load(&g_hz) * (2 * FTU_FILE_DEFAUT + 1) / 2000; }
+
+// ---------------------------------------------------------------- Branchement à chaud
+
+static void prevenir(AudioObjectID id, AudioObjectPropertySelector s)
+{
+    AudioObjectPropertyAddress a = { s, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    g_hote->PropertiesChanged(g_hote, id, 1, &a);
+}
+
+static void prevenir_liste(void)
+{
+    prevenir(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList);
+    prevenir(kAudioObjectPlugInObject, kAudioObjectPropertyOwnedObjects);
+}
+
+static void brancher(io_service_t carte, int essai)
+{
+    uint64_t id = 0;
+    IORegistryEntryGetRegistryEntryID(carte, &id);
+    kern_return_t r = kIOReturnBusy;
+    bool ouvert = false;
+    pthread_mutex_lock(&g_verrou);
+    if (atomic_load(&g_present)) { pthread_mutex_unlock(&g_verrou); IOObjectRelease(carte); return; }
+    Moteur *ancien = atomic_load(&g_moteur);
+    if (ancien && g_clients == 0) {           // plus personne ne lit l'ancienne session
+        atomic_store(&g_moteur, NULL);
+        moteur_fermer(ancien);
+        ancien = NULL;
+    }
+    if (!ancien) {
+        Moteur *m = moteur_ouvrir(carte, &r);
+        if (m) {
+            g_registre = id;
+            atomic_store(&g_moteur, m);
+            atomic_store(&g_present, true);
+            ouvert = true;
+        }
+    }
+    pthread_mutex_unlock(&g_verrou);
+
+    if (ouvert) {
+        os_log(journal(), "carte prete");
+        IOObjectRelease(carte);
+        prevenir_liste();
+    } else if (essai < 60) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), g_file,
+                       ^{ brancher(carte, essai + 1); });
+    } else {
+        os_log_error(journal(), "ouverture impossible : 0x%x", r);
+        IOObjectRelease(carte);
+    }
+}
+
+static void arrivee(void *ctx, io_iterator_t it)
+{
+    (void)ctx;
+    io_service_t s;
+    while ((s = IOIteratorNext(it))) brancher(s, 0);
+}
+
+static void depart(void *ctx, io_iterator_t it)
+{
+    (void)ctx;
+    io_service_t s;
+    while ((s = IOIteratorNext(it))) {
+        uint64_t id = 0;
+        IORegistryEntryGetRegistryEntryID(s, &id);
+        IOObjectRelease(s);
+        pthread_mutex_lock(&g_verrou);
+        bool notre = atomic_load(&g_present) && id == g_registre;
+        if (notre) {
+            atomic_store(&g_present, false);
+            Moteur *m = atomic_load(&g_moteur);
+            if (m) moteur_arreter(m);         // la mémoire reste valide tant que des clients lisent
+            g_demarre = false;
+        }
+        pthread_mutex_unlock(&g_verrou);
+        if (notre) { os_log(journal(), "carte debranchee"); prevenir_liste(); }
+    }
+}
+
+static CFMutableDictionaryRef recherche(void)
+{
+    CFMutableDictionaryRef d = IOServiceMatching("IOUSBHostDevice");
+    int v = FTU_VENDEUR, p = FTU_PRODUIT;
+    CFNumberRef a = CFNumberCreate(NULL, kCFNumberIntType, &v), b = CFNumberCreate(NULL, kCFNumberIntType, &p);
+    CFDictionarySetValue(d, CFSTR(kUSBVendorID), a);
+    CFDictionarySetValue(d, CFSTR(kUSBProductID), b);
+    CFRelease(a); CFRelease(b);
+    return d;
+}
+
+static void surveiller(void)
+{
+    IONotificationPortRef port = IONotificationPortCreate(kIOMainPortDefault);
+    IONotificationPortSetDispatchQueue(port, g_file);
+    io_iterator_t it;
+    if (!IOServiceAddMatchingNotification(port, kIOTerminatedNotification, recherche(), depart, NULL, &it))
+        depart(NULL, it);
+    if (!IOServiceAddMatchingNotification(port, kIOMatchedNotification, recherche(), arrivee, NULL, &it))
+        arrivee(NULL, it);
+}
+
+// ---------------------------------------------------------------- Propriétés
+
+static AudioStreamBasicDescription format(Float64 hz)
+{
+    return (AudioStreamBasicDescription){
+        .mSampleRate = hz, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
+        .mBytesPerPacket = 4 * FTU_VOIES, .mFramesPerPacket = 1, .mBytesPerFrame = 4 * FTU_VOIES,
+        .mChannelsPerFrame = FTU_VOIES, .mBitsPerChannel = 32 };
+}
+
+static CFStringRef texte_etat(void)
+{
+    MoteurEtat e = { 0 };
+    pthread_mutex_lock(&g_verrou);
+    Moteur *m = atomic_load(&g_moteur);
+    if (m) moteur_etat(m, &e);
+    CFStringRef s = CFStringCreateWithFormat(NULL, NULL,
+        CFSTR("present=%d actif=%d clients=%d hz=%u reel=%.2f recu=%llu perdus=%llu reprises=%llu "
+              "tardives=%llu vides=%llu retard_max_us=%.0f gigue_max_us=%.0f"),
+        atomic_load(&g_present), g_demarre, g_clients, atomic_load(&g_hz), e.frequence, e.trames_entree,
+        e.paquets_perdus, e.reprises, e.trames_tardives, e.lectures_vides, e.retard_max_us, e.gigue_max_us);
+    pthread_mutex_unlock(&g_verrou);
+    return s;
+}
+
+// Une propriété est d'abord construite ici, puis sa taille ou son contenu est renvoyé :
+// les deux ne peuvent donc pas se contredire.
+typedef struct {
+    union {
+        UInt32 u32[16]; Float64 f64; CFStringRef texte; AudioObjectID ids[4];
+        AudioStreamBasicDescription format; AudioStreamRangedDescription formats[NB_FREQUENCES];
+        AudioValueRange plages[NB_FREQUENCES]; AudioServerPlugInCustomPropertyInfo perso[1];
+        UInt8 disposition[offsetof(AudioChannelLayout, mChannelDescriptions)
+                          + FTU_VOIES * sizeof(AudioChannelDescription)];
+    } v;
+    UInt32 taille, element;     // element : pour tronquer une liste proprement
+    bool est_texte;
+} Valeur;
+
+static OSStatus v_u32(Valeur *x, UInt32 n) { x->v.u32[0] = n; x->taille = x->element = 4; return 0; }
+static OSStatus v_f64(Valeur *x, Float64 n) { x->v.f64 = n; x->taille = x->element = 8; return 0; }
+static OSStatus v_texte(Valeur *x, CFStringRef s)   // prend possession de s
+{
+    x->v.texte = s; x->taille = x->element = sizeof s; x->est_texte = true; return 0;
+}
+static OSStatus v_ids(Valeur *x, UInt32 n, AudioObjectID a, AudioObjectID b)
+{
+    x->v.ids[0] = a; x->v.ids[1] = b; x->element = sizeof a; x->taille = n * x->element; return 0;
+}
+
+static CFStringRef nom_voie(bool entree, UInt32 n)
+{
+    if (n == 7) return CFSTR("S/PDIF gauche");
+    if (n == 8) return CFSTR("S/PDIF droite");
+    return CFStringCreateWithFormat(NULL, NULL, entree ? CFSTR("Entrée %u") : CFSTR("Sortie %u"), n);
+}
+
+static OSStatus lire_greffon(const AudioObjectPropertyAddress *a, UInt32 tq, const void *q, Valeur *x)
+{
+    bool la = atomic_load(&g_present);
+    switch (a->mSelector) {
+    case kAudioObjectPropertyBaseClass: return v_u32(x, kAudioObjectClassID);
+    case kAudioObjectPropertyClass: return v_u32(x, kAudioPlugInClassID);
+    case kAudioObjectPropertyOwner: return v_u32(x, kAudioObjectUnknown);
+    case kAudioObjectPropertyManufacturer: return v_texte(x, CFSTR("M-Audio (pilote libre)"));
+    case kAudioObjectPropertyOwnedObjects:
+    case kAudioPlugInPropertyDeviceList: return v_ids(x, la, ID_CARTE, 0);
+    case kAudioPlugInPropertyTranslateUIDToDevice:
+        if (tq != sizeof(CFStringRef) || !q) return kAudioHardwareBadPropertySizeError;
+        return v_u32(x, la && CFEqual(*(const CFStringRef *)q, UID_CARTE) ? ID_CARTE : kAudioObjectUnknown);
+    case kAudioPlugInPropertyResourceBundle: return v_texte(x, CFSTR(""));
+    }
+    return kAudioHardwareUnknownPropertyError;
+}
+
+static OSStatus lire_carte(const AudioObjectPropertyAddress *a, Valeur *x)
+{
+    bool entree = a->mScope == kAudioObjectPropertyScopeInput, sortie = a->mScope == kAudioObjectPropertyScopeOutput;
+    switch (a->mSelector) {
+    case kAudioObjectPropertyBaseClass: return v_u32(x, kAudioObjectClassID);
+    case kAudioObjectPropertyClass: return v_u32(x, kAudioDeviceClassID);
+    case kAudioObjectPropertyOwner: return v_u32(x, kAudioObjectPlugInObject);
+    case kAudioObjectPropertyName: return v_texte(x, CFSTR("Fast Track Ultra"));
+    case kAudioObjectPropertyManufacturer: return v_texte(x, CFSTR("M-Audio"));
+    case kAudioObjectPropertyElementName:
+        if ((!entree && !sortie) || a->mElement < 1 || a->mElement > FTU_VOIES) break;
+        return v_texte(x, nom_voie(entree, a->mElement));
+    case kAudioObjectPropertyOwnedObjects:
+    case kAudioDevicePropertyStreams:
+        return entree ? v_ids(x, 1, ID_ENTREE, 0) : sortie ? v_ids(x, 1, ID_SORTIE, 0)
+                      : v_ids(x, 2, ID_ENTREE, ID_SORTIE);
+    case kAudioObjectPropertyControlList: return v_ids(x, 0, 0, 0);
+    case kAudioDevicePropertyDeviceUID: return v_texte(x, UID_CARTE);
+    case kAudioDevicePropertyModelUID: return v_texte(x, UID_MODELE);
+    case kAudioDevicePropertyTransportType: return v_u32(x, kAudioDeviceTransportTypeUSB);
+    case kAudioDevicePropertyRelatedDevices: return v_ids(x, 1, ID_CARTE, 0);
+    case kAudioDevicePropertyClockDomain: return v_u32(x, 0);
+    case kAudioDevicePropertyDeviceIsAlive: return v_u32(x, atomic_load(&g_present));
+    case kAudioDevicePropertyDeviceIsRunning: {
+        pthread_mutex_lock(&g_verrou); bool d = g_demarre; pthread_mutex_unlock(&g_verrou);
+        return v_u32(x, d);
+    }
+    case kAudioDevicePropertyDeviceCanBeDefaultDevice:
+    case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
+        return entree || sortie ? v_u32(x, 1) : kAudioHardwareUnknownPropertyError;
+    case kAudioDevicePropertyLatency: return entree || sortie ? v_u32(x, 0) : kAudioHardwareUnknownPropertyError;
+    case kAudioDevicePropertySafetyOffset:
+        return entree ? v_u32(x, marge_entree()) : sortie ? v_u32(x, marge_sortie())
+                      : kAudioHardwareUnknownPropertyError;
+    case kAudioDevicePropertyNominalSampleRate: return v_f64(x, atomic_load(&g_hz));
+    case kAudioDevicePropertyAvailableNominalSampleRates:
+        for (int i = 0; i < NB_FREQUENCES; i++) x->v.plages[i] = (AudioValueRange){ FREQUENCES[i], FREQUENCES[i] };
+        x->element = sizeof(AudioValueRange); x->taille = NB_FREQUENCES * x->element; return 0;
+    case kAudioDevicePropertyIsHidden: return v_u32(x, 0);
+    case kAudioDevicePropertyZeroTimeStampPeriod: return v_u32(x, FTU_PERIODE);
+    case kAudioDevicePropertyClockIsStable: return v_u32(x, 1);
+    case kAudioDevicePropertyClockAlgorithm: return v_u32(x, kAudioDeviceClockAlgorithmRaw);  // déjà lissée
+    case kAudioDevicePropertyPreferredChannelsForStereo:
+        if (!entree && !sortie) break;
+        x->v.u32[0] = 1; x->v.u32[1] = 2; x->element = x->taille = 8; return 0;
+    case kAudioDevicePropertyPreferredChannelLayout: {
+        if (!entree && !sortie) break;
+        AudioChannelLayout *d = (AudioChannelLayout *)x->v.disposition;
+        d->mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions;
+        d->mNumberChannelDescriptions = FTU_VOIES;
+        for (UInt32 i = 0; i < FTU_VOIES; i++)
+            d->mChannelDescriptions[i].mChannelLabel = i == 0 ? kAudioChannelLabel_Left
+                : i == 1 ? kAudioChannelLabel_Right : kAudioChannelLabel_Discrete_0 + i;
+        x->element = x->taille = sizeof x->v.disposition; return 0;
+    }
+    case kAudioObjectPropertyCustomPropertyInfoList:
+        x->v.perso[0] = (AudioServerPlugInCustomPropertyInfo){ PROP_ETAT,
+            kAudioServerPlugInCustomPropertyDataTypeCFString, kAudioServerPlugInCustomPropertyDataTypeNone };
+        x->element = x->taille = sizeof x->v.perso[0]; return 0;
+    case PROP_ETAT: return v_texte(x, texte_etat());
+    }
+    return kAudioHardwareUnknownPropertyError;
+}
+
+static OSStatus lire_flux(AudioObjectID id, const AudioObjectPropertyAddress *a, Valeur *x)
+{
+    bool entree = id == ID_ENTREE;
+    switch (a->mSelector) {
+    case kAudioObjectPropertyBaseClass: return v_u32(x, kAudioObjectClassID);
+    case kAudioObjectPropertyClass: return v_u32(x, kAudioStreamClassID);
+    case kAudioObjectPropertyOwner: return v_u32(x, ID_CARTE);
+    case kAudioObjectPropertyOwnedObjects: return v_ids(x, 0, 0, 0);
+    case kAudioObjectPropertyName: return v_texte(x, entree ? CFSTR("Entrées") : CFSTR("Sorties"));
+    case kAudioStreamPropertyIsActive: return v_u32(x, (atomic_load(&g_flux_actifs) >> (entree ? 0 : 1)) & 1);
+    case kAudioStreamPropertyDirection: return v_u32(x, entree);
+    case kAudioStreamPropertyTerminalType:
+        return v_u32(x, entree ? kAudioStreamTerminalTypeMicrophone : kAudioStreamTerminalTypeLine);
+    case kAudioStreamPropertyStartingChannel: return v_u32(x, 1);
+    case kAudioStreamPropertyLatency: return v_u32(x, 0);
+    case kAudioStreamPropertyVirtualFormat:
+    case kAudioStreamPropertyPhysicalFormat:
+        x->v.format = format(atomic_load(&g_hz)); x->element = x->taille = sizeof x->v.format; return 0;
+    case kAudioStreamPropertyAvailableVirtualFormats:
+    case kAudioStreamPropertyAvailablePhysicalFormats:
+        for (int i = 0; i < NB_FREQUENCES; i++) {
+            x->v.formats[i].mFormat = format(FREQUENCES[i]);
+            x->v.formats[i].mSampleRateRange = (AudioValueRange){ FREQUENCES[i], FREQUENCES[i] };
+        }
+        x->element = sizeof x->v.formats[0]; x->taille = NB_FREQUENCES * x->element; return 0;
+    }
+    return kAudioHardwareUnknownPropertyError;
+}
+
+static OSStatus lire(AudioObjectID id, const AudioObjectPropertyAddress *a, UInt32 tq, const void *q, Valeur *x)
+{
+    if (!a) return kAudioHardwareIllegalOperationError;
+    memset(x, 0, sizeof *x);
+    switch (id) {
+    case kAudioObjectPlugInObject: return lire_greffon(a, tq, q, x);
+    case ID_CARTE: return lire_carte(a, x);
+    case ID_ENTREE: case ID_SORTIE: return lire_flux(id, a, x);
+    }
+    return kAudioHardwareBadObjectError;
+}
+
+static Boolean P_Existe(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a)
+{
+    (void)p; (void)pid;
+    if (a && id == kAudioObjectPlugInObject && a->mSelector == kAudioPlugInPropertyTranslateUIDToDevice) return true;
+    Valeur x;
+    OSStatus r = lire(id, a, 0, NULL, &x);
+    if (!r && x.est_texte) CFRelease(x.v.texte);
+    return r == 0;
+}
+
+static bool modifiable(AudioObjectID id, AudioObjectPropertySelector s)
+{
+    if (id == ID_CARTE) return s == kAudioDevicePropertyNominalSampleRate;
+    if (id == ID_ENTREE || id == ID_SORTIE)
+        return s == kAudioStreamPropertyIsActive || s == kAudioStreamPropertyVirtualFormat
+            || s == kAudioStreamPropertyPhysicalFormat;
+    return false;
+}
+
+static OSStatus P_Modifiable(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid,
+                             const AudioObjectPropertyAddress *a, Boolean *oui)
+{
+    if (!oui) return kAudioHardwareIllegalOperationError;
+    if (!P_Existe(p, id, pid, a)) return kAudioHardwareUnknownPropertyError;
+    *oui = modifiable(id, a->mSelector);
+    return 0;
+}
+
+static OSStatus P_Taille(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid,
+                         const AudioObjectPropertyAddress *a, UInt32 tq, const void *q, UInt32 *taille)
+{
+    (void)p; (void)pid;
+    if (!taille) return kAudioHardwareIllegalOperationError;
+    if (a && id == kAudioObjectPlugInObject && a->mSelector == kAudioPlugInPropertyTranslateUIDToDevice) {
+        *taille = sizeof(AudioObjectID); return 0;
+    }
+    Valeur x;
+    OSStatus r = lire(id, a, tq, q, &x);
+    if (r) return r;
+    if (x.est_texte) CFRelease(x.v.texte);
+    *taille = x.taille;
+    return 0;
+}
+
+static OSStatus P_Lire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a,
+                       UInt32 tq, const void *q, UInt32 place, UInt32 *ecrit, void *dst)
+{
+    (void)p; (void)pid;
+    if (!ecrit || !dst) return kAudioHardwareIllegalOperationError;
+    Valeur x;
+    OSStatus r = lire(id, a, tq, q, &x);
+    if (r) return r;
+    UInt32 n = x.taille;
+    if (place < n) {                          // une liste peut être tronquée, pas une valeur simple
+        n = x.element ? place / x.element * x.element : 0;
+        if (n == 0) { if (x.est_texte) CFRelease(x.v.texte); return kAudioHardwareBadPropertySizeError; }
+    }
+    memcpy(dst, &x.v, n);
+    *ecrit = n;
+    return 0;
+}
+
+static OSStatus demander_frequence(Float64 hz)
+{
+    if (!moteur_frequence_valide(hz)) return kAudioDeviceUnsupportedFormatError;
+    if ((uint32_t)hz != atomic_load(&g_hz))   // jamais depuis l'appel en cours
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            g_hote->RequestDeviceConfigurationChange(g_hote, ID_CARTE, (UInt64)hz, NULL);
+        });
+    return 0;
+}
+
+static OSStatus P_Ecrire(AudioServerPlugInDriverRef p, AudioObjectID id, pid_t pid, const AudioObjectPropertyAddress *a,
+                         UInt32 tq, const void *q, UInt32 taille, const void *src)
+{
+    (void)tq; (void)q;
+    if (!src) return kAudioHardwareIllegalOperationError;
+    if (!P_Existe(p, id, pid, a)) return kAudioHardwareUnknownPropertyError;
+    if (!modifiable(id, a->mSelector)) return kAudioHardwareUnsupportedOperationError;
+    if (id == ID_CARTE)
+        return taille == sizeof(Float64) ? demander_frequence(*(const Float64 *)src) : kAudioHardwareBadPropertySizeError;
+    if (a->mSelector == kAudioStreamPropertyIsActive) {
+        if (taille != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+        uint32_t bit = id == ID_ENTREE ? 1 : 2;
+        uint32_t avant = *(const UInt32 *)src ? atomic_fetch_or(&g_flux_actifs, bit) : atomic_fetch_and(&g_flux_actifs, ~bit);
+        if (!!(avant & bit) != !!*(const UInt32 *)src) prevenir(id, kAudioStreamPropertyIsActive);
+        return 0;
+    }
+    if (taille != sizeof(AudioStreamBasicDescription)) return kAudioHardwareBadPropertySizeError;
+    const AudioStreamBasicDescription *f = src;
+    AudioStreamBasicDescription n = format(f->mSampleRate);
+    if (memcmp(&n, f, offsetof(AudioStreamBasicDescription, mReserved))) return kAudioDeviceUnsupportedFormatError;
+    return demander_frequence(f->mSampleRate);
+}
+
+// ---------------------------------------------------------------- Entrées / sorties
+
+static OSStatus P_Demarrer(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client)
+{
+    (void)p; (void)client;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    OSStatus r = 0;
+    pthread_mutex_lock(&g_verrou);
+    Moteur *m = atomic_load(&g_moteur);
+    if (!m || !atomic_load(&g_present)) r = kAudioHardwareNotRunningError;
+    else {
+        if (g_demarre && !moteur_vivant(m)) { moteur_arreter(m); g_demarre = false; }
+        if (!g_demarre) {
+            kern_return_t k = moteur_demarrer(m, atomic_load(&g_hz), FTU_FILE_DEFAUT);
+            if (k) { os_log_error(journal(), "demarrage impossible : 0x%x", k); r = kAudioHardwareUnspecifiedError; }
+            else g_demarre = true;
+        }
+        if (!r) g_clients++;
+    }
+    pthread_mutex_unlock(&g_verrou);
+    return r;
+}
+
+static OSStatus P_Arreter(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client)
+{
+    (void)p; (void)client;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    pthread_mutex_lock(&g_verrou);
+    if (g_clients > 0 && --g_clients == 0) {
+        Moteur *m = atomic_load(&g_moteur);
+        if (m) moteur_arreter(m);
+        g_demarre = false;
+    }
+    pthread_mutex_unlock(&g_verrou);
+    return 0;
+}
+
+static OSStatus P_Repere(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client,
+                         Float64 *trame, UInt64 *hote, UInt64 *serie)
+{
+    (void)p; (void)client;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    Moteur *m = atomic_load(&g_moteur);
+    if (!m) return kAudioHardwareNotRunningError;
+    moteur_repere(m, trame, hote, serie);
+    return 0;
+}
+
+static OSStatus P_Operations(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client, UInt32 op,
+                             Boolean *oui, Boolean *surplace)
+{
+    (void)p; (void)client;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    if (oui) *oui = op == kAudioServerPlugInIOOperationReadInput || op == kAudioServerPlugInIOOperationWriteMix;
+    if (surplace) *surplace = true;
+    return 0;
+}
+
+static OSStatus P_Cycle(AudioServerPlugInDriverRef p, AudioObjectID id, UInt32 client, UInt32 op, UInt32 n,
+                        const AudioServerPlugInIOCycleInfo *c)
+{
+    (void)p; (void)client; (void)op; (void)n; (void)c;
+    return id == ID_CARTE ? 0 : kAudioHardwareBadObjectError;
+}
+
+static OSStatus P_Echanger(AudioServerPlugInDriverRef p, AudioObjectID id, AudioObjectID flux, UInt32 client, UInt32 op,
+                           UInt32 n, const AudioServerPlugInIOCycleInfo *c, void *tampon, void *second)
+{
+    (void)p; (void)flux; (void)client; (void)second;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    Moteur *m = atomic_load(&g_moteur);
+    if (!m || !tampon) return 0;
+    if (op == kAudioServerPlugInIOOperationReadInput) moteur_lire(m, (int64_t)c->mInputTime.mSampleTime, n, tampon);
+    else if (op == kAudioServerPlugInIOOperationWriteMix) moteur_ecrire(m, (int64_t)c->mOutputTime.mSampleTime, n, tampon);
+    return 0;
+}
+
+// ---------------------------------------------------------------- Cycle de vie du greffon
+
+static OSStatus P_Initialiser(AudioServerPlugInDriverRef p, AudioServerPlugInHostRef hote)
+{
+    (void)p;
+    g_hote = hote;
+    CFPropertyListRef v = NULL;
+    if (!hote->CopyFromStorage(hote, CLE_FREQUENCE, &v) && v) {
+        int hz = 0;
+        if (CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, kCFNumberIntType, &hz)
+            && moteur_frequence_valide(hz)) atomic_store(&g_hz, (uint32_t)hz);
+        CFRelease(v);
+    }
+    g_file = dispatch_queue_create("fr.sebus.fasttrackultra.usb", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(g_file, ^{ surveiller(); });
+    return 0;
+}
+
+static OSStatus P_Changer(AudioServerPlugInDriverRef p, AudioObjectID id, UInt64 action, void *info)
+{
+    (void)p; (void)info;
+    if (id != ID_CARTE) return kAudioHardwareBadObjectError;
+    if (!moteur_frequence_valide((double)action)) return kAudioHardwareIllegalOperationError;
+    pthread_mutex_lock(&g_verrou);
+    atomic_store(&g_hz, (uint32_t)action);
+    Moteur *m = atomic_load(&g_moteur);
+    if (g_demarre && m) {                     // l'hôte arrête d'ordinaire tout avant d'appeler
+        moteur_arreter(m);
+        g_demarre = moteur_demarrer(m, (uint32_t)action, FTU_FILE_DEFAUT) == 0;
+    }
+    pthread_mutex_unlock(&g_verrou);
+    int hz = (int)action;
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &hz);
+    g_hote->WriteToStorage(g_hote, CLE_FREQUENCE, n);
+    CFRelease(n);
+    return 0;
+}
+
+static OSStatus P_Abandonner(AudioServerPlugInDriverRef p, AudioObjectID id, UInt64 action, void *info)
+{ (void)p; (void)id; (void)action; (void)info; return 0; }
+static OSStatus P_Creer(AudioServerPlugInDriverRef p, CFDictionaryRef d, const AudioServerPlugInClientInfo *c, AudioObjectID *id)
+{ (void)p; (void)d; (void)c; (void)id; return kAudioHardwareUnsupportedOperationError; }
+static OSStatus P_Detruire(AudioServerPlugInDriverRef p, AudioObjectID id)
+{ (void)p; (void)id; return kAudioHardwareUnsupportedOperationError; }
+static OSStatus P_Client(AudioServerPlugInDriverRef p, AudioObjectID id, const AudioServerPlugInClientInfo *c)
+{ (void)p; (void)c; return id == ID_CARTE ? 0 : kAudioHardwareBadObjectError; }
+
+static ULONG P_Retenir(void *p) { (void)p; return atomic_fetch_add(&g_refs, 1) + 1; }
+static ULONG P_Relacher(void *p) { (void)p; return atomic_fetch_sub(&g_refs, 1) - 1; }
+static HRESULT P_Interface(void *p, REFIID iid, LPVOID *out)
+{
+    if (!out) return E_POINTER;
+    CFUUIDRef u = CFUUIDCreateFromUUIDBytes(NULL, iid);
+    bool ok = CFEqual(u, IUnknownUUID) || CFEqual(u, kAudioServerPlugInDriverInterfaceUUID);
+    CFRelease(u);
+    *out = ok ? p : NULL;
+    if (!ok) return E_NOINTERFACE;
+    P_Retenir(p);
+    return 0;
+}
+
+static AudioServerPlugInDriverInterface g_table = {
+    NULL, P_Interface, P_Retenir, P_Relacher, P_Initialiser, P_Creer, P_Detruire, P_Client, P_Client,
+    P_Changer, P_Abandonner, P_Existe, P_Modifiable, P_Taille, P_Lire, P_Ecrire, P_Demarrer, P_Arreter,
+    P_Repere, P_Operations, P_Cycle, P_Echanger, P_Cycle };
+static AudioServerPlugInDriverInterface *g_pilote = &g_table;
+
+__attribute__((visibility("default")))
+void *FTU_Fabrique(CFAllocatorRef a, CFUUIDRef type)
+{
+    (void)a;
+    return CFEqual(type, kAudioServerPlugInTypeUUID) ? &g_pilote : NULL;
+}

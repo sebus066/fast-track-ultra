@@ -1,0 +1,34 @@
+CFLAGS = -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-four-char-constants -mmacosx-version-min=13.0 -fvisibility=hidden
+CADRES = -framework IOKit -framework CoreFoundation
+PILOTE = build/FastTrackUltra.driver
+IDENTITE ?= Developer ID Application
+
+all: $(PILOTE) build/essai_moteur build/essai_pilote
+
+$(PILOTE): src/pilote.c src/moteur.c src/moteur.h src/Info.plist
+	mkdir -p $@/Contents/MacOS
+	cp src/Info.plist $@/Contents/
+	clang $(CFLAGS) -arch arm64 -arch x86_64 -bundle src/pilote.c src/moteur.c $(CADRES) -framework CoreAudio -o $@/Contents/MacOS/FastTrackUltra
+	codesign -f -s "$(IDENTITE)" -o runtime --timestamp $@
+	touch $@
+
+build/essai_moteur: essais/essai_moteur.c src/moteur.c src/moteur.h
+	mkdir -p build
+	clang $(CFLAGS) essais/essai_moteur.c src/moteur.c $(CADRES) -o $@
+
+build/essai_pilote: essais/essai_pilote.c
+	mkdir -p build
+	clang $(CFLAGS) -Wno-unused-parameter essais/essai_pilote.c $(CADRES) -framework CoreAudio -o $@
+
+essai: all
+	./build/essai_pilote
+
+.PHONY: all essai
+
+installer: $(PILOTE)
+	./scripts/installer.sh
+
+desinstaller:
+	./scripts/desinstaller.sh
+
+.PHONY: installer desinstaller
