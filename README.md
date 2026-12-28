@@ -24,8 +24,8 @@ noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
 > [!IMPORTANT]
-> **Version 0.1.3, en développement.** L'enregistrement et l'écoute directe au casque fonctionnent. Le son du Mac
-> par les sorties de la carte n'a pas encore été entendu : baissez ses volumes avant le premier essai.
+> **Version 0.2.0, en développement.** L'enregistrement et l'écoute directe au casque fonctionnent. Le son du Mac
+> par les sorties de la carte n'a pas encore été confirmé à l'oreille : baissez ses volumes avant le premier essai.
 
 ## Installer
 
@@ -63,7 +63,7 @@ La même recette vaut pour les autres logiciels : la carte en entrée, le Mac en
 <img src="docs/app.png" alt="La console : une tranche par entrée et par paire de voies du Mac, avec curseur, panoramique et niveau.">
 
 ```sh
-make ouvrir
+make ouvrir IDENTITE=-      # compile l'app, la signe pour ce Mac et l'ouvre
 ```
 
 - **Mixage** séparé pour chaque casque et chaque sortie : niveau, panoramique, coupure, solo, annulation.

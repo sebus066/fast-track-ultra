@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.2.0 (à venir)
+## 0.2.0 (28 décembre 2026)
 
 - App de réglage : table de mixage, niveaux, écoute directe, fréquence, installation du pilote.
 - Dans l'app : solo, annulation, scènes, noms des voies, niveaux tapés au clavier.

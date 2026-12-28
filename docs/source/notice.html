@@ -37,7 +37,7 @@ th:last-child,td:last-child{padding-right:0}
 .som{list-style:none;padding:0;margin:2mm 0 8mm}.som li{margin:0;padding:0;border-bottom:.2mm solid var(--filet)}
 .som a{display:flex;justify-content:space-between;padding:2.3mm 0;color:var(--texte);font-size:11pt}.som a span{color:var(--fonce)}
 </style></head><body>
-<section class="couv"><div class="vue"><img src="../banniere.png" alt="La Fast Track Ultra vue de trois quarts"></div><h1>Fast Track<br>Ultra</h1><p class="sous">Notice de la carte et de son pilote libre pour macOS</p><div class="bas"><span>Pilote 0.1.3</span><span>Décembre 2026</span></div></section>
+<section class="couv"><div class="vue"><img src="../banniere.png" alt="La Fast Track Ultra vue de trois quarts"></div><h1>Fast Track<br>Ultra</h1><p class="sous">Notice de la carte et de son pilote libre pour macOS</p><div class="bas"><span>Pilote 0.2.0</span><span>Décembre 2026</span></div></section>
 <section><h2>Sommaire</h2><ul class="som" id="som"></ul>
 <h3>La carte en bref</h3><p>La M-Audio Fast Track Ultra est une carte son USB 2.0 de 8 entrées et 8 sorties, en 24 bits, jusqu'à 96 kHz. Elle a quatre préamplis micro, dont deux acceptent aussi une guitare, un S/PDIF coaxial, un MIDI et deux prises casque.</p>
 <div class="note"><b>À propos de cette notice</b>Texte original, écrit pour le pilote libre fast-track-ultra. Ce n'est pas un document de M-Audio. Les caractéristiques viennent du guide du constructeur (2007), dont le lien est en dernière page.</div></section>
@@ -66,7 +66,7 @@ make IDENTITE=-</pre>
 <h3>Un micro</h3><ol><li>Couper les enceintes, pour éviter le sifflement.</li><li>Brancher le micro en XLR, bouton sur <b>Front</b>.</li><li>Pour un micro statique, allumer le <b>48 V</b>. Un micro dynamique n'en a pas besoin.</li><li>Régler le gain en parlant ou en chantant au niveau voulu.</li></ol>
 <h3>Un clavier ou une table de mixage</h3><p>Utiliser les entrées ligne à l'arrière, bouton sur <b>Rear</b> pour les voies 1 à 4, et baisser le gain de ces voies.</p>
 <h3>Viser le bon niveau</h3><pre>make niveau</pre><p>Cette commande affiche pendant 20 secondes le niveau de chaque entrée. En jouant fort, viser environ −8 dB : il reste de la marge avant la saturation, qui commence à 0.</p>
-<h3>Écouter</h3><p>Baisser d'abord les volumes. Des enceintes amplifiées vont sur les sorties 1 et 2, un casque sur la prise 1. Quand la carte est choisie comme sortie, le son ne sort jamais des haut-parleurs du Mac.</p>
+<h3>Écouter</h3><p>Baisser d'abord les volumes. Des enceintes amplifiées vont sur les sorties 1 et 2, un casque sur la prise 1. Quand la carte est choisie comme sortie, le son ne sort plus des haut-parleurs du Mac, sauf avec « Aussi sur le Mac » dans l'app.</p>
 </section>
 <section data-titre="Jouer dans un logiciel"><h2>Jouer dans un logiciel</h2>
 <p class="chapo">L'exemple est donné pour Ableton Live. La recette est la même ailleurs : la carte en entrée, l'écoute de la piste activée.</p>
@@ -75,7 +75,7 @@ make IDENTITE=-</pre>
 </section>
 <section data-titre="Le mixage interne"><h2>Le mixage interne</h2>
 <p class="chapo">La carte contient une table de mixage qui décide quel son va vers quelle sortie.</p>
-<p>Dans l'ancien pilote, un panneau de réglage la commandait. Le pilote libre n'a pas encore ce panneau : à chaque démarrage du son, il relie chaque voie du Mac à la sortie de même numéro.</p><table class=""><tr><th>Voie envoyée par le Mac</th><th>Sortie de la carte</th></tr><tr><td>1 et 2</td><td>Sorties 1 et 2, casque 1</td></tr><tr><td>3 et 4</td><td>Sorties 3 et 4, casque 2</td></tr><tr><td>5 et 6</td><td>Sorties 5 et 6</td></tr><tr><td>7 et 8</td><td>S/PDIF</td></tr></table><h3>S'entendre sans logiciel</h3><p>Casque sur la prise 1 de la carte, volume au minimum au départ. <code>make ecoute</code> envoie les entrées 1 à 4 dans les deux écouteurs, sans retard. <code>make ecoute-non</code> coupe cette écoute.</p>
+<p>L'app de réglage la commande : <code>make ouvrir IDENTITE=-</code></p><ul><li><b>Mixage</b> : niveau, gauche/droite, coupure et solo, séparément pour chaque casque et chaque sortie.</li><li><b>Prises</b> : arrière de la carte, grille des liaisons, son d'essai et MIDI.</li><li><b>Aussi sur le Mac</b> : le son sort au casque et sur le Mac en même temps, tant que l'app est ouverte.</li></ul><p>Au départ, chaque voie du Mac va à la sortie de même numéro. Les voies 1 et 2 vont aux sorties 1 et 2 et au casque 1, les voies 3 et 4 aux sorties 3 et 4 et au casque 2, les voies 5 et 6 aux sorties 5 et 6, les voies 7 et 8 au S/PDIF.</p><h3>S'entendre sans logiciel</h3><p>Casque sur la prise 1 de la carte, volume au minimum au départ. <code>make ecoute</code> envoie les entrées 1 à 4 dans les deux écouteurs, sans retard. <code>make ecoute-non</code> coupe cette écoute.</p>
 <h3>Ce qui n'est pas réglable pour l'instant</h3><ul><li>Les réverbérations et échos intégrés à la carte.</li><li>La synchronisation sur une horloge externe. D'après le constructeur, l'entrée S/PDIF en a besoin : ne pas compter dessus.</li></ul>
 <h3>Ce qui est vérifié</h3><table class=""><tr><th>Fonction</th><th>État</th></tr><tr><td>Entrée 1, dans Ableton Live 12</td><td><b>Vérifiée</b> à l'écoute, 11 minutes sans paquet perdu</td></tr><tr><td>44,1 / 48 / 88,2 / 96 kHz</td><td><b>Vérifiées</b> sur des essais de quelques secondes</td></tr><tr><td>Écoute directe au casque</td><td><b>Vérifiée</b> à l'écoute, des deux côtés</td></tr><tr><td>Son du Mac par les sorties et casques</td><td>Données envoyées sans erreur, pas encore entendu</td></tr><tr><td>Entrées 3 à 6</td><td>Pas encore essayées</td></tr><tr><td>Notes par les prises MIDI rondes</td><td>Port reconnu, pas encore essayé</td></tr><tr><td>Débranchement en pleine lecture, longues sessions</td><td>Pas encore essayés</td></tr><tr><td>Fast Track Ultra 8R</td><td>Non prise en charge</td></tr></table>
 </section>
@@ -88,7 +88,7 @@ make IDENTITE=-</pre>
 </section>
 <script>
 const S=[...document.querySelectorAll('section')],som=document.getElementById('som');
-S.forEach((s,i)=>{if(!i)return;s.id='p'+(i+1);const f=document.createElement('footer');f.innerHTML='<span>Fast Track Ultra, notice du pilote 0.1.3</span><span>'+(i+1)+'</span>';s.append(f);
+S.forEach((s,i)=>{if(!i)return;s.id='p'+(i+1);const f=document.createElement('footer');f.innerHTML='<span>Fast Track Ultra, notice du pilote 0.2.0</span><span>'+(i+1)+'</span>';s.append(f);
 if(s.dataset.titre)som.insertAdjacentHTML('beforeend','<li><a href="#p'+(i+1)+'">'+s.dataset.titre+'<span>'+(i+1)+'</span></a></li>')});
 const marges=S.slice(1).map((s,i)=>{const f=s.querySelector('footer').getBoundingClientRect().top,b=Math.max(...[...s.children].filter(e=>e.tagName!='FOOTER').map(e=>e.getBoundingClientRect().bottom));return[i+2,Math.round((f-b)/3.7795)]});
 </script></body></html>
