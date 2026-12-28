@@ -24,8 +24,8 @@ noyau, et la carte apparaît dans macOS et dans les logiciels de musique comme n
 *Unofficial user-space Core Audio driver for the M-Audio Fast Track Ultra on modern macOS.*
 
 > [!IMPORTANT]
-> **Version 0.1.3, en développement.** L'enregistrement fonctionne. Le son par les sorties de la carte n'a pas encore
-> été entendu : baissez ses volumes avant le premier essai.
+> **Version 0.1.3, en développement.** L'enregistrement et l'écoute directe au casque fonctionnent. Le son du Mac
+> par les sorties de la carte n'a pas encore été entendu : baissez ses volumes avant le premier essai.
 
 ## Installer
 
@@ -86,14 +86,14 @@ instructions pour Windows et les anciens Mac concernent l'ancien pilote.
 | Entrée 1 dans Ableton Live 12 | ✅ à l'écoute, à 44,1 kHz avec un tampon de 128, 11 minutes sans paquet perdu |
 | 44,1 / 48 / 88,2 / 96 kHz | ✅ dans les deux sens, sur des essais de quelques secondes |
 | Tampons de 64 trames | ✅ par simulation de l'hôte, à 44,1, 48 et 96 kHz |
-| Sorties de la carte, casques compris | ⏳ données envoyées sans erreur, son pas encore entendu |
+| Son du Mac par les sorties et casques de la carte | ⏳ données envoyées sans erreur, pas encore entendu |
 | Reprise après une panne USB | ⏳ réussie face à une carte simulée, pas encore vue sur la vraie |
 | MIDI | ⏳ port reconnu par macOS sans pilote, pas encore essayé avec des notes |
 | Entrées 3 à 6 | ⏳ pas encore essayées, bloc secteur nécessaire |
 | Débranchement et rebranchement | ✅ la carte réapparaît, essayé deux fois sans musique en cours |
 | Débranchement en pleine lecture, longues sessions | ⏳ pas encore essayés |
 | Latence mesurée par câble | ⏳ à faire |
-| Écoute directe (`make ecoute`) | ⏳ réussie face à une carte simulée, pas encore entendue |
+| Écoute directe (`make ecoute`) | ✅ guitare entendue des deux côtés, dans le casque de la carte |
 | Réglage complet du mixage interne | ❌ pas encore d'app ; chaque voie du Mac va à la sortie de même numéro |
 | Fast Track Ultra 8R | ❌ non prise en charge |
 
